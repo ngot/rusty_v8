@@ -7581,7 +7581,7 @@ fn inspector_context_origin_and_command_line_api() {
 
   use v8::inspector::*;
 
-  struct Client;
+  struct Client(Rc<std::cell::Cell<usize>>);
 
   impl V8InspectorClientImpl for Client {
     fn install_additional_command_line_api<'s>(
@@ -7589,13 +7589,15 @@ fn inspector_context_origin_and_command_line_api() {
       scope: &mut v8::PinScope<'s, '_>,
       object: v8::Local<'s, v8::Object>,
     ) {
+      self.0.set(self.0.get() + 1);
       let key = v8::String::new(scope, "marker").unwrap();
       let value = v8::Number::new(scope, 42.0);
       object.set(scope, key.into(), value.into());
     }
   }
 
-  let inspector_client = V8InspectorClient::new(Box::new(Client));
+  let calls = Rc::new(std::cell::Cell::new(0));
+  let inspector_client = V8InspectorClient::new(Box::new(Client(calls.clone())));
   let inspector = V8Inspector::create(isolate, inspector_client);
 
   v8::scope!(let scope, isolate);
@@ -7636,6 +7638,7 @@ fn inspector_context_origin_and_command_line_api() {
         && n.contains(r#""origin":"https://example.test""#)
         && n.contains(r#""name":"named""#)
     }));
+    assert!(calls.get() > 0, "the client hook never ran");
     let with_api = state
       .responses
       .iter()
