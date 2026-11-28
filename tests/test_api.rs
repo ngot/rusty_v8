@@ -7610,7 +7610,7 @@ fn inspector_context_origin_and_command_line_api() {
     1,
     Channel::new(Box::new(channel.clone())),
     StringView::from(&b"{}"[..]),
-    V8InspectorClientTrustLevel::Untrusted,
+    V8InspectorClientTrustLevel::FullyTrusted,
   );
   session.dispatch_protocol_message(StringView::from(
     &br#"{"id":1,"method":"Runtime.enable"}"#[..],
