@@ -7619,7 +7619,7 @@ fn inspector_context_origin_and_command_line_api() {
     1,
     StringView::from(&b"named"[..]),
     StringView::from(&b"https://example.test"[..]),
-    StringView::from(&b"{\"isDefault\":false}"[..]),
+    StringView::from(&b"{\"isDefault\":true}"[..]),
   );
 
   session.dispatch_protocol_message(StringView::from(
