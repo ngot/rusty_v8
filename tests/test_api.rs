@@ -7619,14 +7619,14 @@ fn inspector_context_origin_and_command_line_api() {
     1,
     StringView::from(&b"named"[..]),
     StringView::from(&b"https://example.test"[..]),
-    StringView::from(&b"{\"isDefault\":true}"[..]),
+    StringView::from(&b"{\"isDefault\":false}"[..]),
   );
 
   session.dispatch_protocol_message(StringView::from(
-    &br#"{"id":2,"method":"Runtime.evaluate","params":{"expression":"marker","includeCommandLineAPI":true}}"#[..],
+    &br#"{"id":2,"method":"Runtime.evaluate","params":{"expression":"marker","contextId":1,"includeCommandLineAPI":true}}"#[..],
   ));
   session.dispatch_protocol_message(StringView::from(
-    &br#"{"id":3,"method":"Runtime.evaluate","params":{"expression":"typeof marker"}}"#[..],
+    &br#"{"id":3,"method":"Runtime.evaluate","params":{"expression":"typeof marker","contextId":1}}"#[..],
   ));
 
   {
