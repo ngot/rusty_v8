@@ -3475,9 +3475,10 @@ v8_inspector::V8InspectorSession* v8_inspector__V8Inspector__connect(
 void v8_inspector__V8Inspector__contextCreated(
     v8_inspector::V8Inspector* self, const v8::Context& context,
     int contextGroupId, v8_inspector::StringView humanReadableName,
-    v8_inspector::StringView auxData) {
+    v8_inspector::StringView origin, v8_inspector::StringView auxData) {
   v8_inspector::V8ContextInfo info(ptr_to_local(&context), contextGroupId,
                                    humanReadableName);
+  info.origin = origin;
   info.auxData = auxData;
   self->contextCreated(info);
 }
@@ -3742,6 +3743,9 @@ v8_inspector::StringBuffer*
 v8_inspector__V8InspectorClient__BASE__resourceNameToUrl(
     v8_inspector::V8InspectorClient* self,
     const v8_inspector::StringView& resource_name_view);
+void v8_inspector__V8InspectorClient__BASE__installAdditionalCommandLineAPI(
+    v8_inspector::V8InspectorClient* self, v8::Context* context,
+    v8::Object* object);
 
 }  // extern "C"
 
@@ -3803,6 +3807,11 @@ struct v8_inspector__V8InspectorClient__BASE
         v8_inspector__V8InspectorClient__BASE__resourceNameToUrl(
             this, resource_name_view);
     return std::unique_ptr<v8_inspector::StringBuffer>(b);
+  }
+  void installAdditionalCommandLineAPI(v8::Local<v8::Context> context,
+                                       v8::Local<v8::Object> object) override {
+    v8_inspector__V8InspectorClient__BASE__installAdditionalCommandLineAPI(
+        this, local_to_ptr(context), local_to_ptr(object));
   }
 };
 

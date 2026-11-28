@@ -17,6 +17,7 @@ use crate::CallbackScope;
 use crate::Context;
 use crate::Isolate;
 use crate::Local;
+use crate::Object;
 use crate::PinScope;
 use crate::StackTrace;
 use crate::Value;
@@ -152,6 +153,7 @@ unsafe extern "C" {
     context: *const Context,
     contextGroupId: int,
     humanReadableName: StringView,
+    origin: StringView,
     auxData: StringView,
   );
   fn v8_inspector__V8Inspector__contextDestroyed(
@@ -369,6 +371,21 @@ unsafe extern "C" fn v8_inspector__V8InspectorClient__BASE__resourceNameToUrl(
       .and_then(|mut v| v.take())
       .map(|r| r.into_raw())
       .unwrap_or(std::ptr::null_mut())
+  }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn v8_inspector__V8InspectorClient__BASE__installAdditionalCommandLineAPI(
+  this: *mut RawV8InspectorClient,
+  context: Local<Context>,
+  object: Local<Object>,
+) {
+  let scope = pin!(unsafe { CallbackScope::new(context) });
+  let mut scope = scope.init();
+  unsafe {
+    V8InspectorClientHeap::from_raw(this)
+      .imp
+      .install_additional_command_line_api(&mut scope, object);
   }
 }
 
@@ -650,6 +667,20 @@ pub trait V8InspectorClientImpl {
     resource_name: &StringView,
   ) -> Option<UniquePtr<StringBuffer>> {
     None
+  }
+
+  /// Called when `Runtime.evaluate` and its siblings are asked for
+  /// `includeCommandLineAPI`: define extra properties on `object`, the
+  /// command line API object (`$_`, `copy`, ...) that the expression sees as
+  /// scope variables.
+  ///
+  /// Like [`Self::value_subtype`], this runs inside the inspector. Wrap
+  /// operations that can execute JavaScript in a [`crate::TryCatch`].
+  fn install_additional_command_line_api<'s>(
+    &self,
+    scope: &mut PinScope<'s, '_>,
+    object: Local<'s, Object>,
+  ) {
   }
 }
 
@@ -1291,12 +1322,32 @@ impl V8Inspector {
   }
 
   /// Note: this method deviates from the C++ API here because it's a lot of
-  /// work to bind the V8ContextInfo, which is not used elsewhere.
+  /// work to bind the V8ContextInfo, which is not used elsewhere. The context
+  /// reports an empty origin; see [`Self::context_created_with_origin`].
   pub fn context_created(
     &self,
     context: Local<Context>,
     context_group_id: i32,
     human_readable_name: StringView,
+    aux_data: StringView,
+  ) {
+    self.context_created_with_origin(
+      context,
+      context_group_id,
+      human_readable_name,
+      StringView::empty(),
+      aux_data,
+    );
+  }
+
+  /// Like [`Self::context_created`], and sets `V8ContextInfo::origin`, which
+  /// `Runtime.executionContextCreated` reports as the context's `origin`.
+  pub fn context_created_with_origin(
+    &self,
+    context: Local<Context>,
+    context_group_id: i32,
+    human_readable_name: StringView,
+    origin: StringView,
     aux_data: StringView,
   ) {
     unsafe {
@@ -1305,6 +1356,7 @@ impl V8Inspector {
         &*context,
         context_group_id,
         human_readable_name,
+        origin,
         aux_data,
       );
     }
