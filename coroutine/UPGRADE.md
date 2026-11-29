@@ -25,8 +25,9 @@ It fails fast on drift, before the long build.
 
 ## 🩹 Repairing the patch
 
-The patch touches 19 files in V8's `src/` and adds `src/base/coroutine-local.h`.
-The `src/execution/v8threads.*` and `src/profiler/cpu-profiler.cc` hunks are not `thread_local`s either: `ThreadManager` records which V8 thread identity has its state restored under the lock, and the CPU sampler checks that identity instead of the one that started the profiler, so samples from every coroutine count; `v8-coroutine/tests/cpu_profile.rs` fails when they do not.
+The patch touches 20 files in V8's `src/` and adds `src/base/coroutine-local.h`.
+The `src/execution/v8threads.*` hunks are not `thread_local`s: `ThreadManager` records which V8 thread identity has its state restored under the lock, and `IsRunningOn` names the OS thread that holds it.
+The `src/profiler/cpu-profiler.cc` and `src/logging/log.cc` hunks use that: the CPU sampler and the `--prof` ticker check the profiled OS thread instead of the V8 identity that started profiling, so samples from every coroutine count; `v8-coroutine/tests/cpu_profile.rs` and `v8-coroutine/tests/prof_log.rs` fail when they do not.
 The `src/objects/compilation-cache-table.cc` and `src/codegen/compilation-cache.cc` hunks are not `thread_local`s either: they restore the eval cache's hash placeholder, which V8 13.7 dropped, so a source evaluated once is not kept until a memory-pressure GC, and the script cache, with `src/objects/compilation-cache-table-inl.h`, keeps a script's top-level function only from a second compile while its Script is alive, so a burst of distinct scripts does not fill the heap before their bytecode is old enough to flush; `v8-coroutine-sys/tests/eval_cache.rs` and `v8-coroutine-sys/tests/script_cache.rs` fail when they no longer do.
 The `src/execution/stack-guard.cc` hunks are not `thread_local`s: they keep pending interrupt flags across `ArchiveStackGuard`, `RestoreStackGuard` and `InitThread`, and `v8-coroutine/tests/interrupts.rs` fails when they no longer do.
 

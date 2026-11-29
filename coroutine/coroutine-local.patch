@@ -390,7 +390,7 @@ index 00000000..01335413
 +#include "src/base/base-export.h"
 +
 +// Bumped whenever the table layout or the exported functions change.
-+#define V8_COROUTINE_PATCH_VERSION 13
++#define V8_COROUTINE_PATCH_VERSION 14
 +
 +namespace v8_coroutine {
 +
@@ -1043,6 +1043,44 @@ index f8ab0c6d..9e2dbabf 100644
  
  // LocalHeap is used by the GC to track all threads with heap access in order to
  // stop them before performing a collection. LocalHeaps can be either Parked or
+diff --git i/src/logging/log.cc w/src/logging/log.cc
+index 9858c540..0199d009 100644
+--- i/src/logging/log.cc
++++ w/src/logging/log.cc
+@@ -1107,7 +1107,7 @@ class Ticker : public sampler::Sampler {
+       : sampler::Sampler(reinterpret_cast<v8::Isolate*>(isolate)),
+         sampling_thread_(
+             std::make_unique<SamplingThread>(this, interval_microseconds)),
+-        perThreadData_(isolate->FindPerThreadDataForThisThread()) {}
++        profiled_os_thread_(base::OS::GetCurrentThreadId()) {}
+ 
+   ~Ticker() override {
+     if (IsActive()) Stop();
+@@ -1138,10 +1138,12 @@ class Ticker : public sampler::Sampler {
+   void SampleStack(const v8::RegisterState& state) override {
+     if (!profiler_) return;
+     Isolate* isolate = reinterpret_cast<Isolate*>(this->isolate());
++    // Count a sample whenever any coroutine's state is live on the profiled
++    // thread, not only that of the coroutine that started the profiler. The
++    // sampler is built on the thread it profiles; on Windows this runs on the
++    // sampler's own thread, so ThreadId::Current() would name the wrong one.
+     if (isolate->was_locker_ever_used() &&
+-        (!isolate->thread_manager()->IsLockedByThread(
+-             perThreadData_->thread_id()) ||
+-         perThreadData_->thread_state() != nullptr)) {
++        !isolate->thread_manager()->IsRunningOn(profiled_os_thread_)) {
+       return;
+     }
+     if (isolate->current_vm_state() == LOGGING) return;
+@@ -1156,7 +1158,7 @@ class Ticker : public sampler::Sampler {
+  private:
+   Profiler* profiler_ = nullptr;
+   std::unique_ptr<SamplingThread> sampling_thread_;
+-  Isolate::PerIsolateThreadData* perThreadData_;
++  const int profiled_os_thread_;
+ };
+ 
+ //
 diff --git i/src/objects/compilation-cache-table-inl.h w/src/objects/compilation-cache-table-inl.h
 index 794788f5..d7606150 100644
 --- i/src/objects/compilation-cache-table-inl.h
