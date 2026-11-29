@@ -7575,6 +7575,88 @@ fn inspector_value_subtype() {
 }
 
 #[test]
+fn inspector_context_origin_and_command_line_api() {
+  let _setup_guard = setup::parallel_test();
+  let isolate = &mut v8::Isolate::new(Default::default());
+
+  use v8::inspector::*;
+
+  struct Client(Rc<std::cell::Cell<usize>>);
+
+  impl V8InspectorClientImpl for Client {
+    fn install_additional_command_line_api<'s>(
+      &self,
+      scope: &mut v8::PinScope<'s, '_>,
+      object: v8::Local<'s, v8::Object>,
+    ) {
+      self.0.set(self.0.get() + 1);
+      let key = v8::String::new(scope, "marker").unwrap();
+      let value = v8::Number::new(scope, 42.0);
+      object.set(scope, key.into(), value.into());
+    }
+  }
+
+  let calls = Rc::new(std::cell::Cell::new(0));
+  let inspector_client = V8InspectorClient::new(Box::new(Client(calls.clone())));
+  let inspector = V8Inspector::create(isolate, inspector_client);
+
+  v8::scope!(let scope, isolate);
+
+  let context = v8::Context::new(scope, Default::default());
+  let _scope = &mut v8::ContextScope::new(scope, context);
+
+  let channel = ChannelCounter::new();
+  let session = inspector.connect(
+    1,
+    Channel::new(Box::new(channel.clone())),
+    StringView::from(&b"{}"[..]),
+    V8InspectorClientTrustLevel::FullyTrusted,
+  );
+  session.dispatch_protocol_message(StringView::from(
+    &br#"{"id":1,"method":"Runtime.enable"}"#[..],
+  ));
+
+  inspector.context_created_with_origin(
+    context,
+    1,
+    StringView::from(&b"named"[..]),
+    StringView::from(&b"https://example.test"[..]),
+    StringView::from(&b"{\"isDefault\":false}"[..]),
+  );
+
+  session.dispatch_protocol_message(StringView::from(
+    &br#"{"id":2,"method":"Runtime.evaluate","params":{"expression":"marker","contextId":1,"includeCommandLineAPI":true}}"#[..],
+  ));
+  session.dispatch_protocol_message(StringView::from(
+    &br#"{"id":3,"method":"Runtime.evaluate","params":{"expression":"typeof marker","contextId":1}}"#[..],
+  ));
+
+  {
+    let state = channel.state.borrow();
+    assert!(state.notifications.iter().any(|n| {
+      n.contains("executionContextCreated")
+        && n.contains(r#""origin":"https://example.test""#)
+        && n.contains(r#""name":"named""#)
+    }));
+    assert!(calls.get() > 0, "the client hook never ran");
+    let with_api = state
+      .responses
+      .iter()
+      .find(|r| r.contains(r#""id":2"#))
+      .unwrap();
+    assert!(with_api.contains(r#""value":42"#), "{with_api}");
+    let without_api = state
+      .responses
+      .iter()
+      .find(|r| r.contains(r#""id":3"#))
+      .unwrap();
+    assert!(without_api.contains(r#""value":"undefined""#), "{without_api}");
+  }
+
+  inspector.context_destroyed(context);
+}
+
+#[test]
 fn inspector_inspected_object_round_trip() {
   let _setup_guard = setup::parallel_test();
   let isolate = &mut v8::Isolate::new(Default::default());
