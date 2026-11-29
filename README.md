@@ -23,6 +23,7 @@ suspending in native code and resuming in any order.
 | Object shapes | `v8_object_shape_*` build many objects with one fast-property layout, which the public API cannot express |
 | Trace events | `v8_trace_*` record V8's own trace events through libplatform's controller |
 | Typed arrays on the heap | `.gn` sets `v8_typed_array_max_size_in_heap = 64` (upstream: 0), as V8 and Chrome do |
+| Loop profiler samples | The `--prof` ticker counts a sample whenever any coroutine runs on the profiled OS thread, as the CPU sampler does, so `v8.log` holds ticks from every coroutine |
 | `v8_coroutine_patch_version()` | The patch version, so a binding refuses to run on an archive it does not match |
 
 ## Using it
