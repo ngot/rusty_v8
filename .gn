@@ -93,6 +93,13 @@ default_args = {
   # prevent hashdos
   v8_use_default_hasher_secret = false
 
+  # Decimal strings that could be array indices otherwise hash to their own
+  # value, so a chosen run of them fills consecutive probe slots of a string
+  # table, a dictionary or a transition array and makes each insert linear.
+  # Mixing the isolate's hash seed into that hash is Node's fix for
+  # https://hackerone.com/reports/3511792.
+  v8_enable_seeded_array_index_hash = true
+
   # Disable C++ modules - they're not compatible with bindgen
   use_clang_modules = false
 }

@@ -18,8 +18,9 @@ An embedder does not build V8: rusty_v8's own `build.rs` downloads the archive f
 | `coroutine/apply.sh`               | Applies the patch to the `v8` submodule, once                                                                                                                               |
 | `coroutine/UPGRADE.md`             | Rebasing onto a new rusty_v8, repairing the patch, classifying a `thread_local`                                                                                             |
 | `coroutine/LICENSE`                | The patch's license (BSD-3-Clause, as V8)                                                                                                                                   |
-| `.gn`                              | `v8_typed_array_max_size_in_heap = 64` (upstream: 0), the reason beside it                                                                                                  |
+| `.gn`                              | `v8_typed_array_max_size_in_heap = 64` (upstream: 0) and `v8_enable_seeded_array_index_hash = true` (upstream: false, hash flooding), the reasons beside them                |
 | `tests/test_coroutine_patch.rs`    | Every export the patch adds links, and the archive reports the patch's version                                                                                              |
+| `tests/test_array_index_hash.rs`   | Colliding numeric-string keys do not make a table quadratic                                                                                                                 |
 | `.github/workflows/coroutine.yml`  | Build, test and release; upstream's `ci.yml` is deleted on this branch so a tag does not start its matrix                                                                   |
 
 ## 🏷️ Releasing
