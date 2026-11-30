@@ -440,6 +440,11 @@ fn build_v8(is_asan: bool) {
     gn_args.push(arg.to_string());
   }
 
+  // Oilpan's caged heap reserves a 32 GiB address range up front, which makes
+  // every process that links V8 look 32 GiB larger and fails under an address
+  // space limit. Node does not define CPPGC_CAGED_HEAP either.
+  gn_args.push("cppgc_enable_caged_heap=false".to_string());
+
   gn_args.push(format!(
     "v8_enable_v8_checks={}",
     env::var("CARGO_FEATURE_V8_ENABLE_V8_CHECKS").is_ok()
