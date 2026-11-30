@@ -390,7 +390,7 @@ index 00000000..01335413
 +#include "src/base/base-export.h"
 +
 +// Bumped whenever the table layout or the exported functions change.
-+#define V8_COROUTINE_PATCH_VERSION 14
++#define V8_COROUTINE_PATCH_VERSION 15
 +
 +namespace v8_coroutine {
 +
@@ -487,6 +487,35 @@ index 00000000..01335413
 +}
 +
 +#endif  // V8_BASE_COROUTINE_LOCAL_H_
+diff --git i/src/base/platform/platform-win32.cc w/src/base/platform/platform-win32.cc
+index ca1990b0..718d44b1 100644
+--- i/src/base/platform/platform-win32.cc
++++ w/src/base/platform/platform-win32.cc
+@@ -957,6 +957,24 @@ void* AllocateInternal(void* hint, size_t size, size_t alignment,
+   // Otherwise, free it and try a larger allocation.
+   CHECK(VirtualFree(base, 0, MEM_RELEASE));
+ 
++  // Where the system can align a reservation itself, ask for that: one call
++  // with no window between releasing the padded block and reserving its
++  // aligned address, in which another thread can take that address. cppgc's
++  // pages (128 KiB, twice the allocation granularity) are all reserved this
++  // way once Oilpan's cage is off, and isolates created at once lost the race
++  // three times in a row now and then, which is reported as out of memory.
++  if (VirtualAlloc2) {
++    MEM_ADDRESS_REQUIREMENTS requirements = {};
++    requirements.Alignment = alignment;
++    MEM_EXTENDED_PARAMETER parameter = {};
++    parameter.Type = MemExtendedParameterAddressRequirements;
++    parameter.Pointer = &requirements;
++    void* aligned = VirtualAlloc2(GetCurrentProcess(), nullptr, size, flags,
++                                  protect, &parameter, 1);
++    if (aligned != nullptr) return aligned;
++    // Not every system accepts the requirements: fall back to the loop.
++  }
++
+   // Clear the hint. It's unlikely we can allocate at this address.
+   hint = nullptr;
+ 
 diff --git i/src/base/platform/platform.cc w/src/base/platform/platform.cc
 index a75d06db..d062e581 100644
 --- i/src/base/platform/platform.cc
