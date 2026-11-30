@@ -129,7 +129,10 @@ jobs:
             target/*/build
             target/*/deps
           key: v8-${{ matrix.target }}-${{ hashFiles('Cargo.lock', 'build.rs', '.gn', 'git_submodule_status.txt', 'coroutine/coroutine-local.patch') }}
-          restore-keys: v8-${{ matrix.target }}-
+          # Only a cache of this V8 revision and these dependencies: a restored cache from an
+          # older revision has Torque-generated offsets that ninja does not regenerate, and the
+          # build fails its static assertions.
+          restore-keys: v8-${{ matrix.target }}-${{ hashFiles('Cargo.lock', '.gn', 'git_submodule_status.txt') }}-
 
       - name: Install and start sccache
         shell: pwsh
@@ -165,6 +168,10 @@ jobs:
           heartbeat=$!
           trap 'kill $heartbeat 2>/dev/null' EXIT
           cargo build -v --locked --release --target "$TARGET" --all-targets
+
+      - name: Check the public V8 API is exported
+        if: runner.os == 'Linux'
+        run: bash coroutine/check-public-symbols.sh "target/$TARGET/release/gn_out/obj/$V8_LIB.$V8_LIB_EXT"
 
       - name: Test
         if: matrix.test
