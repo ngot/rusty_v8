@@ -7597,7 +7597,8 @@ fn inspector_context_origin_and_command_line_api() {
   }
 
   let calls = Rc::new(std::cell::Cell::new(0));
-  let inspector_client = V8InspectorClient::new(Box::new(Client(calls.clone())));
+  let inspector_client =
+    V8InspectorClient::new(Box::new(Client(calls.clone())));
   let inspector = V8Inspector::create(isolate, inspector_client);
 
   v8::scope!(let scope, isolate);
@@ -7650,7 +7651,10 @@ fn inspector_context_origin_and_command_line_api() {
       .iter()
       .find(|r| r.contains(r#""id":3"#))
       .unwrap();
-    assert!(without_api.contains(r#""value":"undefined""#), "{without_api}");
+    assert!(
+      without_api.contains(r#""value":"undefined""#),
+      "{without_api}"
+    );
   }
 
   inspector.context_destroyed(context);
