@@ -1,5 +1,5 @@
 diff --git i/src/api/api.cc w/src/api/api.cc
-index 6298f80d..6583dde3 100644
+index 6298f80d..16c2e1f0 100644
 --- i/src/api/api.cc
 +++ w/src/api/api.cc
 @@ -26,6 +26,7 @@
@@ -360,7 +360,7 @@ index 6298f80d..6583dde3 100644
 +}  // extern "C"
 diff --git i/src/base/coroutine-local.h w/src/base/coroutine-local.h
 new file mode 100644
-index 00000000..01335413
+index 00000000..bc52de86
 --- /dev/null
 +++ w/src/base/coroutine-local.h
 @@ -0,0 +1,123 @@
@@ -390,7 +390,7 @@ index 00000000..01335413
 +#include "src/base/base-export.h"
 +
 +// Bumped whenever the table layout or the exported functions change.
-+#define V8_COROUTINE_PATCH_VERSION 15
++#define V8_COROUTINE_PATCH_VERSION 16
 +
 +namespace v8_coroutine {
 +
@@ -885,7 +885,7 @@ index ec4e95ad..e58f85e3 100644
  std::atomic<int> next_thread_id{1};
  
 diff --git i/src/execution/v8threads.cc w/src/execution/v8threads.cc
-index bee14b71..b4a04724 100644
+index bee14b71..863b5df2 100644
 --- i/src/execution/v8threads.cc
 +++ w/src/execution/v8threads.cc
 @@ -47,6 +47,7 @@ void Locker::Initialize(v8::Isolate* isolate) {
@@ -912,7 +912,7 @@ index bee14b71..b4a04724 100644
    isolate_->thread_manager()->ArchiveThread();
    isolate_->thread_manager()->Unlock();
  }
-@@ -80,6 +83,7 @@ Unlocker::~Unlocker() {
+@@ -80,12 +83,17 @@ Unlocker::~Unlocker() {
    DCHECK(!isolate_->thread_manager()->IsLockedByCurrentThread());
    isolate_->thread_manager()->Lock();
    isolate_->thread_manager()->RestoreThread();
@@ -920,7 +920,27 @@ index bee14b71..b4a04724 100644
  }
  
  namespace internal {
-@@ -219,6 +223,7 @@ ThreadState* ThreadState::Next() {
+ 
+ void ThreadManager::InitThread(const ExecutionAccess& lock) {
+   isolate_->InitializeThreadLocal();
++  // A new thread starts with no current microtask, whatever the thread that
++  // ran last left in the isolate-wide root.
++  isolate_->heap()->SetRootCurrentMicrotask(
++      ReadOnlyRoots(isolate_).undefined_value());
+   isolate_->stack_guard()->InitThread(lock);
+   isolate_->debug()->InitThread(lock);
+ }
+@@ -139,6 +147,9 @@ bool ThreadManager::RestoreThread() {
+   from = isolate_->debug()->RestoreDebug(from);
+   from = isolate_->regexp_stack()->RestoreStack(from);
+   from = isolate_->bootstrapper()->RestoreState(from);
++  isolate_->heap()->SetRootCurrentMicrotask(
++      Cast<HeapObject>(Tagged<Object>(state->current_microtask_)));
++  state->current_microtask_ = 0;
+   per_thread->set_thread_state(nullptr);
+   state->set_id(ThreadId::Invalid());
+   state->Unlink();
+@@ -219,6 +230,7 @@ ThreadState* ThreadState::Next() {
  // defined as 0.)
  ThreadManager::ThreadManager(Isolate* isolate)
      : mutex_owner_(ThreadId::Invalid()),
@@ -928,8 +948,25 @@ index bee14b71..b4a04724 100644
        lazily_archived_thread_(ThreadId::Invalid()),
        lazily_archived_thread_state_(nullptr),
        free_anchor_(nullptr),
+@@ -273,6 +285,7 @@ void ThreadManager::EagerlyArchiveThread() {
+   to = isolate_->debug()->ArchiveDebug(to);
+   to = isolate_->regexp_stack()->ArchiveStack(to);
+   to = isolate_->bootstrapper()->ArchiveState(to);
++  state->current_microtask_ = isolate_->heap()->current_microtask().ptr();
+   lazily_archived_thread_ = ThreadId::Invalid();
+   lazily_archived_thread_state_ = nullptr;
+ }
+@@ -309,6 +322,8 @@ void ThreadManager::Iterate(RootVisitor* v) {
+     data = Relocatable::Iterate(v, data);
+     data = StackGuard::Iterate(v, data);
+     data = Debug::Iterate(v, data);
++    v->VisitRootPointer(Root::kStackRoots, nullptr,
++                        FullObjectSlot(&state->current_microtask_));
+   }
+ }
+ 
 diff --git i/src/execution/v8threads.h w/src/execution/v8threads.h
-index 69fb91f9..bb9c12bd 100644
+index 69fb91f9..ed0c1f5e 100644
 --- i/src/execution/v8threads.h
 +++ w/src/execution/v8threads.h
 @@ -7,6 +7,7 @@
@@ -940,7 +977,19 @@ index 69fb91f9..bb9c12bd 100644
  #include "src/execution/isolate.h"
  
  namespace v8 {
-@@ -79,6 +80,20 @@ class ThreadManager {
+@@ -40,6 +41,11 @@ class ThreadState {
+ 
+   ThreadId id_;
+   char* data_;
++  // The heap's current_microtask root while this thread is archived. The root
++  // is isolate-wide, so a coroutine that suspends inside a microtask would
++  // otherwise resume with another coroutine's job as the start of its async
++  // stack traces. A raw Smi zero when unused; visited as a root.
++  Address current_microtask_ = 0;
+   ThreadState* next_;
+   ThreadState* previous_;
+ 
+@@ -79,6 +85,20 @@ class ThreadManager {
  
    ThreadId CurrentId();
  
@@ -961,7 +1010,7 @@ index 69fb91f9..bb9c12bd 100644
    // Iterate over in-use states.
    ThreadState* FirstThreadStateInUse();
    ThreadState* GetFreeThreadState();
-@@ -95,6 +110,8 @@ class ThreadManager {
+@@ -95,6 +115,8 @@ class ThreadManager {
    // {ThreadId} must be trivially copyable to be stored in {std::atomic}.
    ASSERT_TRIVIALLY_COPYABLE(i::ThreadId);
    std::atomic<ThreadId> mutex_owner_;
@@ -970,6 +1019,21 @@ index 69fb91f9..bb9c12bd 100644
    ThreadId lazily_archived_thread_;
    ThreadState* lazily_archived_thread_state_;
  
+diff --git i/src/heap/heap-inl.h w/src/heap/heap-inl.h
+index ffe18c4a..c4e00edd 100644
+--- i/src/heap/heap-inl.h
++++ w/src/heap/heap-inl.h
+@@ -130,6 +130,10 @@ void Heap::SetRootScriptList(Tagged<Object> value) {
+   roots_table()[RootIndex::kScriptList] = value.ptr();
+ }
+ 
++void Heap::SetRootCurrentMicrotask(Tagged<HeapObject> value) {
++  roots_table()[RootIndex::kCurrentMicrotask] = value.ptr();
++}
++
+ void Heap::SetMessageListeners(Tagged<ArrayList> value) {
+   roots_table()[RootIndex::kMessageListeners] = value.ptr();
+ }
 diff --git i/src/heap/heap.cc w/src/heap/heap.cc
 index e9423f6d..4ba36e8e 100644
 --- i/src/heap/heap.cc
@@ -1036,6 +1100,18 @@ index e9423f6d..4ba36e8e 100644
  
    CompleteArrayBufferSweeping();
  
+diff --git i/src/heap/heap.h w/src/heap/heap.h
+index 676319f2..d9c5c394 100644
+--- i/src/heap/heap.h
++++ w/src/heap/heap.h
+@@ -901,6 +901,7 @@ class Heap final {
+ 
+   V8_INLINE void SetRootMaterializedObjects(Tagged<FixedArray> objects);
+   V8_INLINE void SetRootScriptList(Tagged<Object> value);
++  V8_INLINE void SetRootCurrentMicrotask(Tagged<HeapObject> value);
+   V8_INLINE void SetRootNoScriptSharedFunctionInfos(Tagged<Object> value);
+   V8_INLINE void SetMessageListeners(Tagged<ArrayList> value);
+   V8_INLINE void SetFunctionsMarkedForManualOptimization(
 diff --git i/src/heap/local-heap.cc w/src/heap/local-heap.cc
 index 10fb8796..d2af50b3 100644
 --- i/src/heap/local-heap.cc
@@ -1238,7 +1314,7 @@ index 5c3955fb..4b318a42 100644
  
  ProfilingScope::ProfilingScope(Isolate* isolate, ProfilerListener* listener)
 diff --git i/src/tracing/trace-event-no-perfetto.h w/src/tracing/trace-event-no-perfetto.h
-index 99e8cd98..9cdb305e 100644
+index 99e8cd98..5d705954 100644
 --- i/src/tracing/trace-event-no-perfetto.h
 +++ w/src/tracing/trace-event-no-perfetto.h
 @@ -7,6 +7,7 @@
@@ -1303,7 +1379,7 @@ index 99e8cd98..9cdb305e 100644
  
  struct Track {
 diff --git i/src/tracing/trace-event.h w/src/tracing/trace-event.h
-index 6d9f10b2..7557a6c7 100644
+index 6d9f10b2..5eaf057d 100644
 --- i/src/tracing/trace-event.h
 +++ w/src/tracing/trace-event.h
 @@ -5,6 +5,8 @@
