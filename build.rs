@@ -405,10 +405,18 @@ fn build_v8(is_asan: bool) {
   if is_asan {
     gn_args.push("is_asan=true".to_string());
   }
-  gn_args.push(format!(
-    "use_custom_libcxx={}",
-    env::var("CARGO_FEATURE_USE_CUSTOM_LIBCXX").is_ok()
-  ));
+  // V8's public API carries std:: types in its signatures (`ArrayBuffer::New` takes a
+  // std::shared_ptr<BackingStore>), so the mangled names depend on the C++ standard library V8
+  // was built with. A native module is built with the system one, as Node's are, so V8 must use
+  // it too or the two cannot link. Only the Linux x64 archive does: the aarch64 cross build's
+  // sysroot has no std::bit_cast, and the Windows MSVC STL build fails Torque's layout
+  // assertions, so those keep the custom libc++ and a native module there needs it (a gap
+  // oden's docs track).
+  let system_stdlib = target_os == "linux" && target_arch == "x86_64";
+  gn_args.push(format!("use_custom_libcxx={}", !system_stdlib));
+  // With the system libstdc++, V8's cppgc trips -Wctad-maybe-unsupported, which the build turns
+  // into an error when Chromium's clang is used. A release archive is not built with -Werror.
+  gn_args.push("treat_warnings_as_errors=false".to_string());
 
   let extra_args = {
     if env::var("CARGO_FEATURE_V8_ENABLE_SANDBOX").is_ok() {
@@ -444,6 +452,13 @@ fn build_v8(is_asan: bool) {
   // every process that links V8 look 32 GiB larger and fails under an address
   // space limit. Node does not define CPPGC_CAGED_HEAP either.
   gn_args.push("cppgc_enable_caged_heap=false".to_string());
+
+  // V8's build hides every symbol with -fvisibility=hidden; a native module
+  // compiled against V8's headers resolves the public API from the executable
+  // that loads it, so the public API must be default visibility. This is V8's
+  // own switch for native modules (Node and Electron set it), which defines
+  // BUILDING_V8_SHARED for V8_EXPORT and leaves internal symbols hidden.
+  gn_args.push("v8_expose_public_symbols=true".to_string());
 
   gn_args.push(format!(
     "v8_enable_v8_checks={}",
@@ -1685,13 +1700,11 @@ fn copy_archive_to(url: &str, dst_path: &Path) -> Result<(), String> {
 
 fn print_link_flags() {
   println!("cargo:rustc-link-lib=static=rusty_v8");
-  let should_dyn_link_libcxx = env::var("CARGO_FEATURE_USE_CUSTOM_LIBCXX")
-    .is_err()
-    || env::var("GN_ARGS").is_ok_and(|gn_args| {
-      gn_args
-        .split_whitespace()
-        .any(|ba| ba == "use_custom_libcxx=false")
-    });
+  // The Linux x64 archive uses the system C++ standard library; the others carry the custom
+  // libc++ statically (see the GN arg above).
+  let system_stdlib = env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux")
+    && env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("x86_64");
+  let should_dyn_link_libcxx = system_stdlib;
 
   if should_dyn_link_libcxx {
     // Based on https://github.com/alexcrichton/cc-rs/blob/fba7feded71ee4f63cfe885673ead6d7b4f2f454/src/lib.rs#L2462
