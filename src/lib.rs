@@ -38,6 +38,7 @@ pub use context::ContextOptions;
 pub mod cppgc;
 mod data;
 mod date;
+mod embedder_graph;
 mod exception;
 mod external;
 mod external_references;
@@ -96,6 +97,9 @@ pub mod V8;
 
 pub use array_buffer::*;
 pub use data::*;
+pub use embedder_graph::BuildEmbedderGraphCallback;
+pub use embedder_graph::EmbedderGraph;
+pub use embedder_graph::EmbedderNode;
 pub use exception::*;
 pub use external_references::ExternalReference;
 pub use function::*;

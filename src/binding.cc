@@ -7,6 +7,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <cstring>
 #include <thread>
 #include <vector>
 
@@ -4104,6 +4105,95 @@ void v8__HeapProfiler__TakeHeapSnapshot(v8::Isolate* isolate,
   // in node-heapdump for the last 8 years and I think there is a pretty
   // good chance it'll keep working for 8 more.
   const_cast<v8::HeapSnapshot*>(snapshot)->Delete();
+}
+
+namespace {
+
+// The embedder graph is built from Rust: a node carries the name, prefix and
+// size the Rust side passes, and V8 owns it after AddNode.
+class RustEmbedderGraphNode final : public v8::EmbedderGraph::Node {
+ public:
+  RustEmbedderGraphNode(const char* name, size_t name_size, const char* prefix,
+                        size_t prefix_size, size_t size, bool is_root)
+      : size_(size), is_root_(is_root) {
+    name_ = new char[name_size + 1];
+    memcpy(name_, name, name_size);
+    name_[name_size] = 0;
+    if (prefix != nullptr && prefix_size > 0) {
+      prefix_ = new char[prefix_size + 1];
+      memcpy(prefix_, prefix, prefix_size);
+      prefix_[prefix_size] = 0;
+    }
+  }
+
+  ~RustEmbedderGraphNode() override {
+    delete[] name_;
+    delete[] prefix_;
+  }
+
+  const char* Name() override { return name_; }
+  const char* NamePrefix() override { return prefix_; }
+  size_t SizeInBytes() override { return size_; }
+  bool IsRootNode() override { return is_root_; }
+  v8::EmbedderGraph::Node* WrapperNode() override { return wrapper_; }
+
+  void SetWrapper(v8::EmbedderGraph::Node* wrapper) { wrapper_ = wrapper; }
+
+ private:
+  char* name_ = nullptr;
+  char* prefix_ = nullptr;
+  size_t size_;
+  bool is_root_;
+  v8::EmbedderGraph::Node* wrapper_ = nullptr;
+};
+
+}  // namespace
+
+using RustyV8BuildEmbedderGraphCallback = v8::HeapProfiler::
+    BuildEmbedderGraphCallback;
+
+void v8__HeapProfiler__AddBuildEmbedderGraphCallback(
+    v8::Isolate* isolate, RustyV8BuildEmbedderGraphCallback callback,
+    void* data) {
+  isolate->GetHeapProfiler()->AddBuildEmbedderGraphCallback(callback, data);
+}
+
+// Adds a node named and sized by the Rust side; `wrapper` is the V8 value the
+// node merges with, or null.
+v8::EmbedderGraph::Node* v8__EmbedderGraph__AddNode(
+    v8::EmbedderGraph* self, const char* name, size_t name_size,
+    const char* prefix, size_t prefix_size, size_t size, bool is_root,
+    const v8::Value* wrapper) {
+  auto node = std::make_unique<RustEmbedderGraphNode>(
+      name, name_size, prefix != nullptr ? prefix : "", prefix_size, size,
+      is_root);
+  if (wrapper != nullptr) {
+    node->SetWrapper(self->V8Node(ptr_to_local(wrapper)));
+  }
+  return self->AddNode(std::move(node));
+}
+
+v8::EmbedderGraph::Node* v8__EmbedderGraph__V8Node(
+    v8::EmbedderGraph* self, const v8::Value* value) {
+  return self->V8Node(ptr_to_local(value));
+}
+
+void v8__EmbedderGraph__AddEdge(v8::EmbedderGraph* self,
+                                v8::EmbedderGraph::Node* from,
+                                v8::EmbedderGraph::Node* to,
+                                const char* name) {
+  self->AddEdge(from, to, name);
+}
+
+void v8__EmbedderGraph__AddWeakEdge(v8::EmbedderGraph* self,
+                                    v8::EmbedderGraph::Node* from,
+                                    v8::EmbedderGraph::Node* to,
+                                    const char* name) {
+  self->AddWeakEdge(from, to, name);
+}
+
+void v8__EmbedderGraph__AddNativeSize(v8::EmbedderGraph* self, size_t size) {
+  self->AddNativeSize(size);
 }
 
 void v8__CpuProfiler__CollectSample(v8::Isolate* isolate,
