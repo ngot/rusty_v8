@@ -14,7 +14,7 @@
 use std::ffi::{CStr, c_char, c_void};
 
 use crate::support::Opaque;
-use crate::{Isolate, Local, RealIsolate, Value};
+use crate::{Array, Isolate, Local, Object, PinScope, RealIsolate, Value};
 
 /// An opaque V8 embedder-graph node; only the graph hands these out.
 #[repr(C)]
@@ -75,6 +75,17 @@ unsafe extern "C" {
   );
 
   fn v8__EmbedderGraph__AddNativeSize(graph: *mut EmbedderGraph, size: usize);
+
+  fn v8__Isolate__BuildEmbedderGraphToArray(
+    isolate: *mut RealIsolate,
+    values: *const *const Value,
+    count: usize,
+  ) -> *const Array;
+
+  fn v8__HeapProfiler__QueryObjects(
+    isolate: *mut RealIsolate,
+    prototype: *const Object,
+  ) -> *const Array;
 }
 
 impl Isolate {
@@ -101,6 +112,43 @@ impl Isolate {
         data,
       )
     }
+  }
+}
+
+/// `v8.queryObjects(prototype)`: every object of the current context whose
+/// prototype chain contains `prototype`, as Node's `node:v8` exposes it.
+pub fn query_objects<'s>(
+  scope: &mut PinScope<'s, '_>,
+  prototype: Local<'s, Object>,
+) -> Option<Local<'s, Array>> {
+  let isolate = unsafe { scope.as_raw_isolate_ptr() };
+  unsafe {
+    Local::from_raw(v8__HeapProfiler__QueryObjects(
+      isolate.as_real_ptr(),
+      &*prototype,
+    ))
+  }
+}
+
+/// Builds the embedder graph now and returns it as a JS array of nodes:
+/// `{ name, isRoot, size, edges: [{ name, to }], wraps?, value? }`, the shape
+/// Node's `internalBinding('heap_utils').buildEmbedderGraph` returns. Each of
+/// `values` is added as a V8 node, so a test can tell the graph has one node
+/// per distinct value.
+///
+/// `scope` must be the current scope; the array's lifetime is its.
+pub fn build_embedder_graph_array<'s>(
+  scope: &mut PinScope<'s, '_>,
+  values: &[Local<'s, Value>],
+) -> Option<Local<'s, Array>> {
+  let isolate = unsafe { scope.as_raw_isolate_ptr() };
+  let raw = Local::slice_into_raw(values);
+  unsafe {
+    Local::from_raw(v8__Isolate__BuildEmbedderGraphToArray(
+      isolate.as_real_ptr(),
+      raw.as_ptr(),
+      raw.len(),
+    ))
   }
 }
 

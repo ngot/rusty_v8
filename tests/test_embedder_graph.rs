@@ -69,3 +69,76 @@ fn embedder_graph_nodes_and_edges_reach_the_snapshot() {
   assert!(snapshot.contains("qrde_snapshot"));
   assert!(snapshot.contains("histograms"));
 }
+
+#[test]
+fn build_embedder_graph_array_returns_the_graph_as_js() {
+  setup::initialize();
+
+  let isolate = &mut v8::Isolate::new(Default::default());
+  unsafe {
+    isolate
+      .add_build_embedder_graph_callback(build_graph, std::ptr::null_mut());
+  }
+  v8::scope!(let scope, isolate);
+
+  let context = v8::Context::new(scope, Default::default());
+  let scope = &mut v8::ContextScope::new(scope, context);
+  let value = v8::String::new(scope, "passed value").unwrap();
+  let values = [value.into()];
+  let array = v8::build_embedder_graph_array(scope, &values).expect("an array");
+
+  // The three callback nodes and the passed V8 value.
+  assert_eq!(array.length(), 4);
+  let name = v8::String::new(scope, "name").unwrap();
+
+  let mut names = Vec::new();
+  for i in 0..array.length() {
+    let node = array.get_index(scope, i).unwrap().to_object(scope).unwrap();
+    let value = node
+      .get(scope, name.into())
+      .unwrap()
+      .to_string(scope)
+      .unwrap();
+    names.push(value.to_rust_string_lossy(scope));
+  }
+  assert!(
+    names.iter().any(|name| name == "Node / Histogram"),
+    "{names:?}"
+  );
+  assert!(names.iter().any(|name| name == "<JS Node>"), "{names:?}");
+}
+
+#[test]
+fn query_objects_finds_instances_of_a_prototype() {
+  setup::initialize();
+
+  let isolate = &mut v8::Isolate::new(Default::default());
+  v8::scope!(let scope, isolate);
+  let context = v8::Context::new(scope, Default::default());
+  let scope = &mut v8::ContextScope::new(scope, context);
+
+  let source = v8::String::new(
+    scope,
+    "globalThis.C = class C {}; globalThis.instance = new C();",
+  )
+  .unwrap();
+  let script = v8::Script::compile(scope, source, None).unwrap();
+  script.run(scope).unwrap();
+
+  let key = v8::String::new(scope, "C").unwrap();
+  let constructor = scope
+    .get_current_context()
+    .global(scope)
+    .get(scope, key.into())
+    .unwrap()
+    .to_object(scope)
+    .unwrap();
+  let prototype = constructor
+    .get(scope, v8::String::new(scope, "prototype").unwrap().into())
+    .unwrap()
+    .to_object(scope)
+    .unwrap();
+  let found = v8::query_objects(scope, prototype).unwrap();
+
+  assert_eq!(found.length(), 1);
+}
