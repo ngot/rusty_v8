@@ -453,6 +453,14 @@ fn build_v8(is_asan: bool) {
   // space limit. Node does not define CPPGC_CAGED_HEAP either.
   gn_args.push("cppgc_enable_caged_heap=false".to_string());
 
+  // V8 defaults this on for Linux and macOS, which puts every type's GCInfo in
+  // a link-time section and compiles out the runtime registration. A Node
+  // addon is a separate DSO: it registers its own cppgc types, references
+  // `EnsureGCInfoIndexTrait::EnsureGCInfoIndex`, and sees a bogus section index
+  // if its GCInfo lands in the addon's own section. Node builds V8 without
+  // this, so the runtime table is exported from the executable instead.
+  gn_args.push("cppgc_enable_object_section_gcinfo=false".to_string());
+
   // V8's build hides every symbol with -fvisibility=hidden; a native module
   // compiled against V8's headers resolves the public API from the executable
   // that loads it, so the public API must be default visibility. This is V8's

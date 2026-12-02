@@ -22,3 +22,22 @@ if [ "$v8" -lt 1000 ] || [ "$cppgc" -lt 20 ]; then
   echo "the archive does not export V8's public API; is v8_expose_public_symbols set?" >&2
   exit 1
 fi
+
+# A Node C++ addon that allocates cppgc objects references these from the
+# executable that loads it. They exist only while V8 uses the runtime GCInfo
+# table; `cppgc_enable_object_section_gcinfo=false` in build.rs keeps them.
+# Their signatures name `std::atomic` and `std::shared_ptr`, whose mangled
+# form is `std` under the system libstdc++ (Linux x64) but `std::__Cr` under
+# Chromium's libc++ (the other targets), so match the name prefix.
+required=(
+  _ZN5cppgc8internal22EnsureGCInfoIndexTrait17EnsureGCInfoIndexE
+  _ZN5cppgc8internal33MakeGarbageCollectedTraitInternal8AllocateERNS_16AllocationHandleEm
+  _ZN2v87CppHeap19GetAllocationHandleEv
+  _ZNK2v87Isolate10GetCppHeapEv
+)
+for symbol in "${required[@]}"; do
+  if ! printf '%s\n' "$symbols" | grep -q "$symbol"; then
+    echo "the archive exports no $symbol; is cppgc_enable_object_section_gcinfo false?" >&2
+    exit 1
+  fi
+done
