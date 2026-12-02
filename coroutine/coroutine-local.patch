@@ -1421,3 +1421,30 @@ index 6d9f10b2..5eaf057d 100644
  static V8_INLINE void SetTraceValue(ConvertableToTraceFormat* convertable_value,
                                      unsigned char* type, uint64_t* value) {
    *type = TRACE_VALUE_TYPE_CONVERTABLE;
+diff --git i/src/snapshot/serializer.cc w/src/snapshot/serializer.cc
+index 7673cbcb..cd3db459 100644
+--- i/src/snapshot/serializer.cc
++++ w/src/snapshot/serializer.cc
+@@ -642,9 +642,19 @@ void Serializer::ObjectSerializer::SerializeJSTypedArray() {
+         void* backing_store = reinterpret_cast<void*>(
+             reinterpret_cast<Address>(typed_array->DataPtr()) - byte_offset);
+ 
+-        uint32_t ref =
+-            SerializeBackingStore(backing_store, byte_length, max_byte_length);
+-        typed_array->SetExternalBackingStoreRefForSerialization(ref);
++        // A typed array can reach serialization with a backing store pointer that is
++        // not an address at all, for example 2, when it is visited a second time after
++        // its store was replaced by an external backing store reference. Copying from
++        // such a pointer crashes the process; serialize it as a detached view instead,
++        // which reads as a TypeError rather than corrupt memory.
++        if (reinterpret_cast<uintptr_t>(backing_store) < 0x10000) {
++          buffer->set_was_detached(true);
++          typed_array->SetExternalBackingStoreRefForSerialization(0);
++        } else {
++          uint32_t ref =
++              SerializeBackingStore(backing_store, byte_length, max_byte_length);
++          typed_array->SetExternalBackingStoreRefForSerialization(ref);
++        }
+       } else {
+         typed_array->SetExternalBackingStoreRefForSerialization(0);
+       }
