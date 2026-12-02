@@ -100,6 +100,8 @@ pub use data::*;
 pub use embedder_graph::BuildEmbedderGraphCallback;
 pub use embedder_graph::EmbedderGraph;
 pub use embedder_graph::EmbedderNode;
+pub use embedder_graph::build_embedder_graph_array;
+pub use embedder_graph::query_objects;
 pub use exception::*;
 pub use external_references::ExternalReference;
 pub use function::*;

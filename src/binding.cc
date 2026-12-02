@@ -6,6 +6,10 @@
 #include <cstdio>
 #include <map>
 #include <memory>
+#include <set>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
 #include <mutex>
 #include <cstring>
 #include <thread>
@@ -4151,6 +4155,246 @@ class RustEmbedderGraphNode final : public v8::EmbedderGraph::Node {
 
 using RustyV8BuildEmbedderGraphCallback = v8::HeapProfiler::
     BuildEmbedderGraphCallback;
+
+namespace {
+
+// The graph Node's `internalBinding('heap_utils')` returns: embedder nodes
+// become plain JS objects with `name`, `isRoot`, `size`, `edges`, and the V8
+// nodes they wrap carry `value`. A port of Node's JSGraph in
+// `src/heap_utils.cc`.
+class JSGraphJSNode final : public v8::EmbedderGraph::Node {
+ public:
+  JSGraphJSNode(v8::Isolate* isolate, v8::Local<v8::Data> value)
+      : isolate_(isolate), persistent_(isolate, value) {}
+
+  const char* Name() override { return "<JS Node>"; }
+  size_t SizeInBytes() override { return 0; }
+  bool IsEmbedderNode() override { return false; }
+
+  v8::Local<v8::Data> V8Value() { return persistent_.Get(isolate_); }
+
+  bool IsSame(v8::Local<v8::Data> other) {
+    v8::Local<v8::Data> value = V8Value();
+    if (value->IsValue() && other->IsValue()) {
+      return value.As<v8::Value>()->SameValue(other.As<v8::Value>());
+    }
+    return value == other;
+  }
+
+ private:
+  v8::Isolate* isolate_;
+  v8::Global<v8::Data> persistent_;
+};
+
+class JSGraph final : public v8::EmbedderGraph {
+ public:
+  explicit JSGraph(v8::Isolate* isolate) : isolate_(isolate) {}
+
+  v8::EmbedderGraph::Node* V8Node(
+      const v8::Local<v8::Data>& value) override {
+    for (JSGraphJSNode* node : engine_nodes_) {
+      if (node->IsSame(value)) return node;
+    }
+    auto node = std::make_unique<JSGraphJSNode>(isolate_, value);
+    engine_nodes_.push_back(node.get());
+    return AddNode(std::move(node));
+  }
+
+  v8::EmbedderGraph::Node* V8Node(
+      const v8::Local<v8::Value>& value) override {
+    return V8Node(v8::Local<v8::Data>(value));
+  }
+
+  v8::EmbedderGraph::Node* AddNode(std::unique_ptr<Node> node) override {
+    Node* n = node.get();
+    nodes_.emplace(std::move(node));
+    return n;
+  }
+
+  void AddEdge(Node* from, Node* to, const char* name = nullptr) override {
+    edges_[from].insert(std::make_pair(name, to));
+  }
+
+  v8::MaybeLocal<v8::Array> CreateObject() const {
+    v8::EscapableHandleScope handle_scope(isolate_);
+    auto context = isolate_->GetCurrentContext();
+
+    std::unordered_map<Node*, v8::Local<v8::Object>> info_objects;
+    auto nodes = v8::Array::New(isolate_, nodes_.size());
+    auto edges_string = v8::String::NewFromUtf8Literal(isolate_, "edges");
+    auto is_root_string = v8::String::NewFromUtf8Literal(isolate_, "isRoot");
+    auto name_string = v8::String::NewFromUtf8Literal(isolate_, "name");
+    auto size_string = v8::String::NewFromUtf8Literal(isolate_, "size");
+    auto value_string = v8::String::NewFromUtf8Literal(isolate_, "value");
+    auto wraps_string = v8::String::NewFromUtf8Literal(isolate_, "wraps");
+    auto to_string = v8::String::NewFromUtf8Literal(isolate_, "to");
+
+    for (const auto& n : nodes_) {
+      info_objects[n.get()] = v8::Object::New(isolate_);
+    }
+
+    {
+      v8::HandleScope handle_scope(isolate_);
+      size_t i = 0;
+      for (const auto& n : nodes_) {
+        auto obj = info_objects[n.get()];
+        std::string name_str;
+        const char* prefix = n->NamePrefix();
+        if (prefix == nullptr) {
+          name_str = n->Name();
+        } else {
+          name_str = prefix;
+          name_str += " ";
+          name_str += n->Name();
+        }
+        v8::Local<v8::String> name;
+        if (!v8::String::NewFromUtf8(isolate_, name_str.c_str())
+                 .ToLocal(&name) ||
+            obj->Set(context, name_string, name).IsNothing() ||
+            obj->Set(context, is_root_string,
+                     v8::Boolean::New(isolate_, n->IsRootNode()))
+                .IsNothing() ||
+            obj->Set(context, size_string,
+                     v8::Number::New(
+                         isolate_,
+                         static_cast<double>(n->SizeInBytes())))
+                .IsNothing() ||
+            obj->Set(context, edges_string, v8::Array::New(isolate_))
+                .IsNothing()) {
+          return v8::MaybeLocal<v8::Array>();
+        }
+        if (nodes->Set(context, i++, obj).IsNothing()) {
+          return v8::MaybeLocal<v8::Array>();
+        }
+        if (!n->IsEmbedderNode()) {
+          v8::Local<v8::Data> data =
+              static_cast<JSGraphJSNode*>(n.get())->V8Value();
+          if (data->IsValue() &&
+              obj->Set(context, value_string, data.As<v8::Value>())
+                  .IsNothing()) {
+            return v8::MaybeLocal<v8::Array>();
+          }
+        }
+      }
+    }
+
+    for (const auto& n : nodes_) {
+      Node* wraps = n->WrapperNode();
+      if (wraps == nullptr) continue;
+      v8::Local<v8::Object> from = info_objects[n.get()];
+      v8::Local<v8::Object> to = info_objects[wraps];
+      if (from->Set(context, wraps_string, to).IsNothing()) {
+        return v8::MaybeLocal<v8::Array>();
+      }
+    }
+
+    for (const auto& edge_info : edges_) {
+      Node* source = edge_info.first;
+      v8::Local<v8::Value> edges;
+      if (!info_objects[source]->Get(context, edges_string).ToLocal(&edges) ||
+          !edges->IsArray()) {
+        return v8::MaybeLocal<v8::Array>();
+      }
+
+      size_t i = 0;
+      size_t j = 0;
+      for (const auto& edge : edge_info.second) {
+        v8::HandleScope handle_scope(isolate_);
+        v8::Local<v8::Object> to_object = info_objects[edge.second];
+        auto edge_obj = v8::Object::New(isolate_);
+        v8::Local<v8::Value> edge_name_value;
+        const char* edge_name = edge.first;
+        if (edge_name != nullptr) {
+          if (!v8::String::NewFromUtf8(isolate_, edge_name)
+                   .ToLocal(&edge_name_value)) {
+            return v8::MaybeLocal<v8::Array>();
+          }
+        } else {
+          edge_name_value =
+              v8::Number::New(isolate_, static_cast<double>(j++));
+        }
+        if (edge_obj->Set(context, name_string, edge_name_value)
+                .IsNothing() ||
+            edge_obj->Set(context, to_string, to_object).IsNothing() ||
+            edges.As<v8::Array>()->Set(context, i++, edge_obj).IsNothing()) {
+          return v8::MaybeLocal<v8::Array>();
+        }
+      }
+    }
+
+    return handle_scope.Escape(nodes);
+  }
+
+ private:
+  v8::Isolate* isolate_;
+  std::unordered_set<std::unique_ptr<Node>> nodes_;
+  std::vector<JSGraphJSNode*> engine_nodes_;
+  std::unordered_map<Node*, std::set<std::pair<const char*, Node*>>> edges_;
+};
+
+}  // namespace
+
+// Builds the embedder graph now, for Node's test-only heap_utils binding:
+// every registered BuildEmbedderGraphCallback runs into a JS graph, and the
+// values passed are added as V8 nodes, as Node's binding does.
+namespace {
+
+// Node's `v8.queryObjects(prototype)` filter: an object of the current
+// context whose prototype chain contains the searched object.
+class PrototypeChainHas final : public v8::QueryObjectPredicate {
+ public:
+  PrototypeChainHas(v8::Local<v8::Context> context,
+                    v8::Local<v8::Object> search)
+      : context_(context), search_(search) {}
+
+  bool Filter(v8::Local<v8::Object> object) override {
+    v8::Local<v8::Context> creation_context;
+    if (!object->GetCreationContext().ToLocal(&creation_context)) {
+      return false;
+    }
+    if (creation_context != context_) return false;
+    for (v8::Local<v8::Value> proto = object->GetPrototypeV2();
+         proto->IsObject();
+         proto = proto.As<v8::Object>()->GetPrototypeV2()) {
+      if (search_ == proto) return true;
+    }
+    return false;
+  }
+
+ private:
+  v8::Local<v8::Context> context_;
+  v8::Local<v8::Object> search_;
+};
+
+}  // namespace
+
+// `v8.queryObjects(prototype)`: every object of the current context whose
+// prototype chain contains `prototype`, as Node implements it.
+v8::Local<v8::Array> v8__HeapProfiler__QueryObjects(
+    v8::Isolate* isolate, const v8::Object* prototype) {
+  auto context = isolate->GetCurrentContext();
+  PrototypeChainHas predicate(context, ptr_to_local(prototype));
+  std::vector<v8::Global<v8::Object>> objects;
+  isolate->GetHeapProfiler()->QueryObjects(context, &predicate, &objects);
+  v8::LocalVector<v8::Value> result(isolate);
+  result.reserve(objects.size());
+  for (auto& object : objects) {
+    result.push_back(object.Get(isolate));
+  }
+  return v8::Array::New(isolate, result.data(), result.size());
+}
+
+v8::Local<v8::Array> v8__Isolate__BuildEmbedderGraphToArray(
+    v8::Isolate* isolate, const v8::Value* const* values, size_t count) {
+  JSGraph graph(isolate);
+  isolate->GetHeapProfiler()->BuildEmbedderGraph(isolate, &graph);
+  for (size_t i = 0; i < count; i++) {
+    graph.V8Node(ptr_to_local(values[i]));
+  }
+  v8::Local<v8::Array> result;
+  if (!graph.CreateObject().ToLocal(&result)) return {};
+  return result;
+}
 
 void v8__HeapProfiler__AddBuildEmbedderGraphCallback(
     v8::Isolate* isolate, RustyV8BuildEmbedderGraphCallback callback,

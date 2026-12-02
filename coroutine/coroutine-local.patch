@@ -1448,3 +1448,35 @@ index 7673cbcb..cd3db459 100644
        } else {
          typed_array->SetExternalBackingStoreRefForSerialization(0);
        }
+diff --git i/src/api/api.cc w/src/api/api.cc
+--- i/src/api/api.cc
++++ w/src/api/api.cc
+@@ -12180,6 +12180,11 @@
+       callback, data);
+ }
+ 
++void HeapProfiler::BuildEmbedderGraph(Isolate* isolate, EmbedderGraph* graph) {
++  reinterpret_cast<i::HeapProfiler*>(this)->BuildEmbedderGraph(
++      reinterpret_cast<i::Isolate*>(isolate), graph);
++}
++
+ void HeapProfiler::SetGetDetachednessCallback(GetDetachednessCallback callback,
+                                               void* data) {
+   reinterpret_cast<i::HeapProfiler*>(this)->SetGetDetachednessCallback(callback,
+diff --git i/include/v8-profiler.h w/include/v8-profiler.h
+--- i/include/v8-profiler.h
++++ w/include/v8-profiler.h
+@@ -1276,6 +1276,13 @@
+   void RemoveBuildEmbedderGraphCallback(BuildEmbedderGraphCallback callback,
+                                         void* data);
+ 
++  /**
++   * Runs every registered BuildEmbedderGraphCallback into `graph` now, as a
++   * heap snapshot would. Node's `internalBinding('heap_utils')` test helper
++   * needs the graph before a snapshot exists.
++   */
++  void BuildEmbedderGraph(Isolate* isolate, EmbedderGraph* graph);
++
+   void SetGetDetachednessCallback(GetDetachednessCallback callback, void* data);
+ 
+   /**
