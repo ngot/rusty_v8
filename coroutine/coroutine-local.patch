@@ -390,7 +390,7 @@ index 00000000..bc52de86
 +#include "src/base/base-export.h"
 +
 +// Bumped whenever the table layout or the exported functions change.
-+#define V8_COROUTINE_PATCH_VERSION 16
++#define V8_COROUTINE_PATCH_VERSION 17
 +
 +namespace v8_coroutine {
 +
