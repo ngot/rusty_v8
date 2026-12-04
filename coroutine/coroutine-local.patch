@@ -1,5 +1,23 @@
+diff --git i/include/v8-profiler.h w/include/v8-profiler.h
+index 82769a8d..5b70f6ba 100644
+--- i/include/v8-profiler.h
++++ w/include/v8-profiler.h
+@@ -1276,6 +1276,13 @@ class V8_EXPORT HeapProfiler {
+   void RemoveBuildEmbedderGraphCallback(BuildEmbedderGraphCallback callback,
+                                         void* data);
+ 
++  /**
++   * Runs every registered BuildEmbedderGraphCallback into `graph` now, as a
++   * heap snapshot would. Node's `internalBinding('heap_utils')` test helper
++   * needs the graph before a snapshot exists.
++   */
++  void BuildEmbedderGraph(Isolate* isolate, EmbedderGraph* graph);
++
+   void SetGetDetachednessCallback(GetDetachednessCallback callback, void* data);
+ 
+   /**
 diff --git i/src/api/api.cc w/src/api/api.cc
-index 6298f80d..16c2e1f0 100644
+index 6298f80d..93009c40 100644
 --- i/src/api/api.cc
 +++ w/src/api/api.cc
 @@ -26,6 +26,7 @@
@@ -10,7 +28,19 @@ index 6298f80d..16c2e1f0 100644
  #include "include/v8-platform.h"
  #include "include/v8-primitive-object.h"
  #include "include/v8-profiler.h"
-@@ -12742,6 +12743,347 @@ std::string SourceLocation::ToString() const {
+@@ -12180,6 +12181,11 @@ void HeapProfiler::RemoveBuildEmbedderGraphCallback(
+       callback, data);
+ }
+ 
++void HeapProfiler::BuildEmbedderGraph(Isolate* isolate, EmbedderGraph* graph) {
++  reinterpret_cast<i::HeapProfiler*>(this)->BuildEmbedderGraph(
++      reinterpret_cast<i::Isolate*>(isolate), graph);
++}
++
+ void HeapProfiler::SetGetDetachednessCallback(GetDetachednessCallback callback,
+                                               void* data) {
+   reinterpret_cast<i::HeapProfiler*>(this)->SetGetDetachednessCallback(callback,
+@@ -12742,6 +12748,347 @@ std::string SourceLocation::ToString() const {
  
  }  // namespace v8
  
@@ -360,10 +390,10 @@ index 6298f80d..16c2e1f0 100644
 +}  // extern "C"
 diff --git i/src/base/coroutine-local.h w/src/base/coroutine-local.h
 new file mode 100644
-index 00000000..bc52de86
+index 00000000..0a29b113
 --- /dev/null
 +++ w/src/base/coroutine-local.h
-@@ -0,0 +1,123 @@
+@@ -0,0 +1,131 @@
 +// Copyright 2026 the v8-coroutine authors. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -390,7 +420,7 @@ index 00000000..bc52de86
 +#include "src/base/base-export.h"
 +
 +// Bumped whenever the table layout or the exported functions change.
-+#define V8_COROUTINE_PATCH_VERSION 17
++#define V8_COROUTINE_PATCH_VERSION 18
 +
 +namespace v8_coroutine {
 +
@@ -481,6 +511,14 @@ index 00000000..bc52de86
 +// `*owner` is the job's continuation preserved embedder data when that is a
 +// Smi, else 0.
 +int v8_coroutine_microtask_take(void* isolate, void* to, intptr_t* owner);
++// The continuation preserved embedder data of the first job of `queue` (a
++// v8::MicrotaskQueue of the same isolate; null for the default queue) as a
++// handle in the caller's HandleScope, a `v8::Local<v8::Value>`'s pointer. Null
++// when the queue is empty. Unlike `peek` and `take`, which report only a Smi
++// and read any other value as 0, this returns whatever the job captured, so
++// an object that new jobs captured through
++// `Isolate::SetContinuationPreservedEmbedderData` comes back as itself.
++void* v8_coroutine_microtask_data(void* isolate, void* queue);
 +// Sets the continuation preserved embedder data that new jobs capture: the Smi
 +// `owner`, or undefined for 0. Values must fit in 31 bits.
 +void v8_coroutine_microtask_owner(void* isolate, intptr_t owner);
@@ -717,7 +755,7 @@ index 9c5cc6b6..19ab94a2 100644
  #undef FIELD_ACCESSOR
  #undef THREAD_LOCAL_TOP_ACCESSOR
 diff --git i/src/execution/microtask-queue.cc w/src/execution/microtask-queue.cc
-index db261fc8..7f8cb88f 100644
+index db261fc8..c8b15623 100644
 --- i/src/execution/microtask-queue.cc
 +++ w/src/execution/microtask-queue.cc
 @@ -15,6 +15,7 @@
@@ -728,7 +766,7 @@ index db261fc8..7f8cb88f 100644
  #include "src/base/logging.h"
  #include "src/execution/isolate.h"
  #include "src/handles/handle-scope-implementer-inl.h"
-@@ -380,3 +381,67 @@ void MicrotaskQueue::ResizeBuffer(intptr_t new_capacity) {
+@@ -380,3 +381,86 @@ void MicrotaskQueue::ResizeBuffer(intptr_t new_capacity) {
  
  }  // namespace internal
  }  // namespace v8
@@ -783,6 +821,25 @@ index db261fc8..7f8cb88f 100644
 +  if (v8::internal::IsSmi(data)) *owner = v8::internal::Smi::ToInt(data);
 +#endif
 +  return 1;
++}
++
++void* v8_coroutine_microtask_data(void* v8_isolate, void* queue) {
++#ifdef V8_ENABLE_CONTINUATION_PRESERVED_EMBEDDER_DATA
++  using v8::internal::MicrotaskQueue;
++  auto* isolate = reinterpret_cast<v8::internal::Isolate*>(v8_isolate);
++  MicrotaskQueue* from =
++      queue == nullptr ? isolate->default_microtask_queue()
++                       : static_cast<MicrotaskQueue*>(
++                             static_cast<v8::MicrotaskQueue*>(queue));
++  if (from->size() == 0) return nullptr;
++  v8::Local<v8::Value> data = v8::Utils::ToLocal(v8::internal::handle(
++      from->get(0)->continuation_preserved_embedder_data(), isolate));
++  // A `Local` is one pointer to its handle slot, which is what the caller's
++  // `Local<Value>` holds.
++  return *reinterpret_cast<void**>(&data);
++#else
++  return nullptr;
++#endif
 +}
 +
 +void v8_coroutine_microtask_owner(void* v8_isolate, intptr_t owner) {
@@ -1313,6 +1370,33 @@ index 5c3955fb..4b318a42 100644
  };
  
  ProfilingScope::ProfilingScope(Isolate* isolate, ProfilerListener* listener)
+diff --git i/src/snapshot/serializer.cc w/src/snapshot/serializer.cc
+index 7673cbcb..cd3db459 100644
+--- i/src/snapshot/serializer.cc
++++ w/src/snapshot/serializer.cc
+@@ -642,9 +642,19 @@ void Serializer::ObjectSerializer::SerializeJSTypedArray() {
+         void* backing_store = reinterpret_cast<void*>(
+             reinterpret_cast<Address>(typed_array->DataPtr()) - byte_offset);
+ 
+-        uint32_t ref =
+-            SerializeBackingStore(backing_store, byte_length, max_byte_length);
+-        typed_array->SetExternalBackingStoreRefForSerialization(ref);
++        // A typed array can reach serialization with a backing store pointer that is
++        // not an address at all, for example 2, when it is visited a second time after
++        // its store was replaced by an external backing store reference. Copying from
++        // such a pointer crashes the process; serialize it as a detached view instead,
++        // which reads as a TypeError rather than corrupt memory.
++        if (reinterpret_cast<uintptr_t>(backing_store) < 0x10000) {
++          buffer->set_was_detached(true);
++          typed_array->SetExternalBackingStoreRefForSerialization(0);
++        } else {
++          uint32_t ref =
++              SerializeBackingStore(backing_store, byte_length, max_byte_length);
++          typed_array->SetExternalBackingStoreRefForSerialization(ref);
++        }
+       } else {
+         typed_array->SetExternalBackingStoreRefForSerialization(0);
+       }
 diff --git i/src/tracing/trace-event-no-perfetto.h w/src/tracing/trace-event-no-perfetto.h
 index 99e8cd98..5d705954 100644
 --- i/src/tracing/trace-event-no-perfetto.h
@@ -1421,62 +1505,3 @@ index 6d9f10b2..5eaf057d 100644
  static V8_INLINE void SetTraceValue(ConvertableToTraceFormat* convertable_value,
                                      unsigned char* type, uint64_t* value) {
    *type = TRACE_VALUE_TYPE_CONVERTABLE;
-diff --git i/src/snapshot/serializer.cc w/src/snapshot/serializer.cc
-index 7673cbcb..cd3db459 100644
---- i/src/snapshot/serializer.cc
-+++ w/src/snapshot/serializer.cc
-@@ -642,9 +642,19 @@ void Serializer::ObjectSerializer::SerializeJSTypedArray() {
-         void* backing_store = reinterpret_cast<void*>(
-             reinterpret_cast<Address>(typed_array->DataPtr()) - byte_offset);
- 
--        uint32_t ref =
--            SerializeBackingStore(backing_store, byte_length, max_byte_length);
--        typed_array->SetExternalBackingStoreRefForSerialization(ref);
-+        // A typed array can reach serialization with a backing store pointer that is
-+        // not an address at all, for example 2, when it is visited a second time after
-+        // its store was replaced by an external backing store reference. Copying from
-+        // such a pointer crashes the process; serialize it as a detached view instead,
-+        // which reads as a TypeError rather than corrupt memory.
-+        if (reinterpret_cast<uintptr_t>(backing_store) < 0x10000) {
-+          buffer->set_was_detached(true);
-+          typed_array->SetExternalBackingStoreRefForSerialization(0);
-+        } else {
-+          uint32_t ref =
-+              SerializeBackingStore(backing_store, byte_length, max_byte_length);
-+          typed_array->SetExternalBackingStoreRefForSerialization(ref);
-+        }
-       } else {
-         typed_array->SetExternalBackingStoreRefForSerialization(0);
-       }
-diff --git i/src/api/api.cc w/src/api/api.cc
---- i/src/api/api.cc
-+++ w/src/api/api.cc
-@@ -12180,6 +12180,11 @@
-       callback, data);
- }
- 
-+void HeapProfiler::BuildEmbedderGraph(Isolate* isolate, EmbedderGraph* graph) {
-+  reinterpret_cast<i::HeapProfiler*>(this)->BuildEmbedderGraph(
-+      reinterpret_cast<i::Isolate*>(isolate), graph);
-+}
-+
- void HeapProfiler::SetGetDetachednessCallback(GetDetachednessCallback callback,
-                                               void* data) {
-   reinterpret_cast<i::HeapProfiler*>(this)->SetGetDetachednessCallback(callback,
-diff --git i/include/v8-profiler.h w/include/v8-profiler.h
---- i/include/v8-profiler.h
-+++ w/include/v8-profiler.h
-@@ -1276,6 +1276,13 @@
-   void RemoveBuildEmbedderGraphCallback(BuildEmbedderGraphCallback callback,
-                                         void* data);
- 
-+  /**
-+   * Runs every registered BuildEmbedderGraphCallback into `graph` now, as a
-+   * heap snapshot would. Node's `internalBinding('heap_utils')` test helper
-+   * needs the graph before a snapshot exists.
-+   */
-+  void BuildEmbedderGraph(Isolate* isolate, EmbedderGraph* graph);
-+
-   void SetGetDetachednessCallback(GetDetachednessCallback callback, void* data);
- 
-   /**
