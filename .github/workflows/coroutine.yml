@@ -170,7 +170,7 @@ jobs:
           cargo build -v --locked --release --target "$TARGET" --all-targets
 
       - name: Check the public V8 API is exported
-        if: runner.os == 'Linux'
+        if: runner.os != 'Windows'
         run: bash coroutine/check-public-symbols.sh "target/$TARGET/release/gn_out/obj/$V8_LIB.$V8_LIB_EXT"
 
       - name: Test
