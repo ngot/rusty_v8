@@ -68,13 +68,17 @@ jobs:
           fetch-depth: 10
 
       # googlesource fails a shallow submodule fetch now and then ("shallow file
-      # has changed since we read it"), which actions/checkout does not retry.
+      # has changed since we read it"), and cannot fetch a pinned commit that
+      # is not near a branch tip (highway's) shallowly at all, which
+      # actions/checkout does not retry; later attempts fetch in full.
       - name: Fetch submodules
         shell: bash
         run: |
-          for attempt in 1 2 3 4 5; do
-            git submodule update --init --recursive --force --depth=10 && exit 0
+          depth=--depth=10
+          for attempt in 1 2 3 4; do
+            git submodule update --init --recursive --force $depth && exit 0
             echo "submodule fetch failed (attempt $attempt), retrying" >&2
+            depth=
             sleep $((attempt * 15))
           done
           exit 1
@@ -226,13 +230,17 @@ jobs:
           fetch-depth: 10
 
       # googlesource fails a shallow submodule fetch now and then ("shallow file
-      # has changed since we read it"), which actions/checkout does not retry.
+      # has changed since we read it"), and cannot fetch a pinned commit that
+      # is not near a branch tip (highway's) shallowly at all, which
+      # actions/checkout does not retry; later attempts fetch in full.
       - name: Fetch submodules
         shell: bash
         run: |
-          for attempt in 1 2 3 4 5; do
-            git submodule update --init --recursive --force --depth=10 && exit 0
+          depth=--depth=10
+          for attempt in 1 2 3 4; do
+            git submodule update --init --recursive --force $depth && exit 0
             echo "submodule fetch failed (attempt $attempt), retrying" >&2
+            depth=
             sleep $((attempt * 15))
           done
           exit 1
