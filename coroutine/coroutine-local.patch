@@ -390,10 +390,10 @@ index 6298f80d..93009c40 100644
 +}  // extern "C"
 diff --git i/src/base/coroutine-local.h w/src/base/coroutine-local.h
 new file mode 100644
-index 00000000..0a29b113
+index 00000000..74b878e3
 --- /dev/null
 +++ w/src/base/coroutine-local.h
-@@ -0,0 +1,131 @@
+@@ -0,0 +1,133 @@
 +// Copyright 2026 the v8-coroutine authors. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -420,7 +420,7 @@ index 00000000..0a29b113
 +#include "src/base/base-export.h"
 +
 +// Bumped whenever the table layout or the exported functions change.
-+#define V8_COROUTINE_PATCH_VERSION 18
++#define V8_COROUTINE_PATCH_VERSION 19
 +
 +namespace v8_coroutine {
 +
@@ -503,13 +503,15 @@ index 00000000..0a29b113
 +// Number of jobs in the isolate's default microtask queue.
 +size_t v8_coroutine_microtask_count(void* isolate);
 +// The owner of the default queue's first job (see v8_coroutine_microtask_owner):
-+// 0 for none, -1 when the queue is empty.
++// 0 for none, -1 when the queue is empty. The owner is the job's continuation
++// preserved embedder data when that is a Smi, or the Smi in field 0 of an
++// object with embedder fields, which is how an embedder keeps more than the
++// owner there.
 +intptr_t v8_coroutine_microtask_peek(void* isolate);
 +// Moves the default queue's first job to the end of `to` (a v8::MicrotaskQueue
 +// of the same isolate) and returns 1. Returns 0 when the queue is empty or the
 +// isolate is terminating, and -1 when `to` is not empty or is running.
-+// `*owner` is the job's continuation preserved embedder data when that is a
-+// Smi, else 0.
++// `*owner` is the job's owner as `peek` reports it, else 0.
 +int v8_coroutine_microtask_take(void* isolate, void* to, intptr_t* owner);
 +// The continuation preserved embedder data of the first job of `queue` (a
 +// v8::MicrotaskQueue of the same isolate; null for the default queue) as a
@@ -755,7 +757,7 @@ index 9c5cc6b6..19ab94a2 100644
  #undef FIELD_ACCESSOR
  #undef THREAD_LOCAL_TOP_ACCESSOR
 diff --git i/src/execution/microtask-queue.cc w/src/execution/microtask-queue.cc
-index db261fc8..c8b15623 100644
+index db261fc8..0268ec8b 100644
 --- i/src/execution/microtask-queue.cc
 +++ w/src/execution/microtask-queue.cc
 @@ -15,6 +15,7 @@
@@ -766,7 +768,7 @@ index db261fc8..c8b15623 100644
  #include "src/base/logging.h"
  #include "src/execution/isolate.h"
  #include "src/handles/handle-scope-implementer-inl.h"
-@@ -380,3 +381,86 @@ void MicrotaskQueue::ResizeBuffer(intptr_t new_capacity) {
+@@ -380,3 +381,96 @@ void MicrotaskQueue::ResizeBuffer(intptr_t new_capacity) {
  
  }  // namespace internal
  }  // namespace v8
@@ -781,6 +783,20 @@ index db261fc8..c8b15623 100644
 +                                      offset);
 +}
 +
++// The owner a job's continuation preserved embedder data names: a Smi is the
++// owner, and an object that has embedder fields names it in field 0 when that
++// is a Smi (an embedder keeps more than the owner in such an object). Anything
++// else is no owner.
++intptr_t OwnerOf(v8::internal::Tagged<v8::internal::Object> data) {
++  using namespace v8::internal;
++  if (IsSmi(data)) return Smi::ToInt(data);
++  if (!IsJSObject(data)) return 0;
++  Tagged<JSObject> object = Cast<JSObject>(data);
++  if (object->GetEmbedderFieldCount() < 1) return 0;
++  Tagged<Object> field = object->GetEmbedderField(0);
++  return IsSmi(field) ? Smi::ToInt(field) : 0;
++}
++
 +}  // namespace
 +
 +size_t v8_coroutine_microtask_count(void* v8_isolate) {
@@ -793,9 +809,7 @@ index db261fc8..c8b15623 100644
 +  v8::internal::MicrotaskQueue* queue = isolate->default_microtask_queue();
 +  if (queue->size() == 0) return -1;
 +#ifdef V8_ENABLE_CONTINUATION_PRESERVED_EMBEDDER_DATA
-+  v8::internal::Tagged<v8::internal::Object> data =
-+      queue->get(0)->continuation_preserved_embedder_data();
-+  if (v8::internal::IsSmi(data)) return v8::internal::Smi::ToInt(data);
++  return OwnerOf(queue->get(0)->continuation_preserved_embedder_data());
 +#endif
 +  return 0;
 +}
@@ -816,9 +830,7 @@ index db261fc8..c8b15623 100644
 +  target->EnqueueMicrotask(job);
 +  *owner = 0;
 +#ifdef V8_ENABLE_CONTINUATION_PRESERVED_EMBEDDER_DATA
-+  v8::internal::Tagged<v8::internal::Object> data =
-+      job->continuation_preserved_embedder_data();
-+  if (v8::internal::IsSmi(data)) *owner = v8::internal::Smi::ToInt(data);
++  *owner = OwnerOf(job->continuation_preserved_embedder_data());
 +#endif
 +  return 1;
 +}
