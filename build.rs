@@ -408,11 +408,12 @@ fn build_v8(is_asan: bool) {
   // V8's public API carries std:: types in its signatures (`ArrayBuffer::New` takes a
   // std::shared_ptr<BackingStore>), so the mangled names depend on the C++ standard library V8
   // was built with. A native module is built with the system one, as Node's are, so V8 must use
-  // it too or the two cannot link. Only the Linux x64 archive does: the aarch64 cross build's
-  // sysroot has no std::bit_cast, and the Windows MSVC STL build fails Torque's layout
+  // it too or the two cannot link. The Linux x64 and macOS archives do: the aarch64 Linux cross
+  // build's sysroot has no std::bit_cast, and the Windows MSVC STL build fails Torque's layout
   // assertions, so those keep the custom libc++ and a native module there needs it (a gap
   // oden's docs track).
-  let system_stdlib = target_os == "linux" && target_arch == "x86_64";
+  let system_stdlib =
+    (target_os == "linux" && target_arch == "x86_64") || target_os == "macos";
   gn_args.push(format!("use_custom_libcxx={}", !system_stdlib));
   // With the system libstdc++, V8's cppgc trips -Wctad-maybe-unsupported, which the build turns
   // into an error when Chromium's clang is used. A release archive is not built with -Werror.
@@ -1708,10 +1709,12 @@ fn copy_archive_to(url: &str, dst_path: &Path) -> Result<(), String> {
 
 fn print_link_flags() {
   println!("cargo:rustc-link-lib=static=rusty_v8");
-  // The Linux x64 archive uses the system C++ standard library; the others carry the custom
-  // libc++ statically (see the GN arg above).
-  let system_stdlib = env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux")
-    && env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("x86_64");
+  // The Linux x64 and macOS archives use the system C++ standard library; the others carry
+  // the custom libc++ statically (see the GN arg above).
+  let os = env::var("CARGO_CFG_TARGET_OS");
+  let system_stdlib = os.as_deref() == Ok("macos")
+    || (os.as_deref() == Ok("linux")
+      && env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("x86_64"));
   let should_dyn_link_libcxx = system_stdlib;
 
   if should_dyn_link_libcxx {
