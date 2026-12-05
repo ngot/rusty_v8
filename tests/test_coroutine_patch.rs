@@ -24,6 +24,7 @@ unsafe extern "C" {
     owner: *mut isize,
   ) -> c_int;
   fn v8_coroutine_microtask_owner(isolate: *mut c_void, owner: isize);
+  fn v8_coroutine_microtask_owner_slot(isolate: *mut c_void, slot: *mut c_void);
   fn v8_coroutine_microtask_data(
     isolate: *mut c_void,
     queue: *mut c_void,
@@ -87,7 +88,7 @@ fn clearing_the_current_slots_is_allowed() {
 
 #[test]
 fn every_export_links() {
-  let exports: [*const (); 18] = [
+  let exports: [*const (); 19] = [
     v8_coroutine_patch_version as *const (),
     v8_coroutine_slot_count as *const (),
     v8_coroutine_slots_init as *const (),
@@ -96,6 +97,7 @@ fn every_export_links() {
     v8_coroutine_microtask_peek as *const (),
     v8_coroutine_microtask_take as *const (),
     v8_coroutine_microtask_owner as *const (),
+    v8_coroutine_microtask_owner_slot as *const (),
     v8_coroutine_microtask_data as *const (),
     v8_trace_start as *const (),
     v8_trace_stop as *const (),

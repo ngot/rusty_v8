@@ -390,10 +390,10 @@ index 6298f80d..93009c40 100644
 +}  // extern "C"
 diff --git i/src/base/coroutine-local.h w/src/base/coroutine-local.h
 new file mode 100644
-index 00000000..74b878e3
+index 00000000..92f9bdbd
 --- /dev/null
 +++ w/src/base/coroutine-local.h
-@@ -0,0 +1,133 @@
+@@ -0,0 +1,138 @@
 +// Copyright 2026 the v8-coroutine authors. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -510,17 +510,22 @@ index 00000000..74b878e3
 +intptr_t v8_coroutine_microtask_peek(void* isolate);
 +// Moves the default queue's first job to the end of `to` (a v8::MicrotaskQueue
 +// of the same isolate) and returns 1. Returns 0 when the queue is empty or the
-+// isolate is terminating, and -1 when `to` is not empty or is running.
++// isolate is terminating, and -1 when `to` is not empty or is running. It
++// returns 2 instead of 1 when the job's continuation preserved embedder data is
++// an object, which `v8_coroutine_microtask_data(isolate, to)` then returns.
 +// `*owner` is the job's owner as `peek` reports it, else 0.
 +int v8_coroutine_microtask_take(void* isolate, void* to, intptr_t* owner);
 +// The continuation preserved embedder data of the first job of `queue` (a
 +// v8::MicrotaskQueue of the same isolate; null for the default queue) as a
 +// handle in the caller's HandleScope, a `v8::Local<v8::Value>`'s pointer. Null
-+// when the queue is empty. Unlike `peek` and `take`, which report only a Smi
-+// and read any other value as 0, this returns whatever the job captured, so
-+// an object that new jobs captured through
-+// `Isolate::SetContinuationPreservedEmbedderData` comes back as itself.
++// when the queue is empty. It returns whatever the job captured, so an object
++// that new jobs captured through `Isolate::SetContinuationPreservedEmbedderData`
++// or `v8_coroutine_microtask_owner_slot` comes back as itself.
 +void* v8_coroutine_microtask_data(void* isolate, void* queue);
++// Sets the continuation preserved embedder data that new jobs capture to the
++// object a persistent (global) handle holds, given the handle's slot (the
++// pointer a `v8::Global` wraps). Needs no HandleScope and no Locker.
++void v8_coroutine_microtask_owner_slot(void* isolate, void* slot);
 +// Sets the continuation preserved embedder data that new jobs capture: the Smi
 +// `owner`, or undefined for 0. Values must fit in 31 bits.
 +void v8_coroutine_microtask_owner(void* isolate, intptr_t owner);
@@ -757,7 +762,7 @@ index 9c5cc6b6..19ab94a2 100644
  #undef FIELD_ACCESSOR
  #undef THREAD_LOCAL_TOP_ACCESSOR
 diff --git i/src/execution/microtask-queue.cc w/src/execution/microtask-queue.cc
-index db261fc8..0268ec8b 100644
+index db261fc8..ab6a7e0d 100644
 --- i/src/execution/microtask-queue.cc
 +++ w/src/execution/microtask-queue.cc
 @@ -15,6 +15,7 @@
@@ -768,7 +773,7 @@ index db261fc8..0268ec8b 100644
  #include "src/base/logging.h"
  #include "src/execution/isolate.h"
  #include "src/handles/handle-scope-implementer-inl.h"
-@@ -380,3 +381,96 @@ void MicrotaskQueue::ResizeBuffer(intptr_t new_capacity) {
+@@ -380,3 +381,108 @@ void MicrotaskQueue::ResizeBuffer(intptr_t new_capacity) {
  
  }  // namespace internal
  }  // namespace v8
@@ -830,7 +835,10 @@ index db261fc8..0268ec8b 100644
 +  target->EnqueueMicrotask(job);
 +  *owner = 0;
 +#ifdef V8_ENABLE_CONTINUATION_PRESERVED_EMBEDDER_DATA
-+  *owner = OwnerOf(job->continuation_preserved_embedder_data());
++  v8::internal::Tagged<v8::internal::Object> data =
++      job->continuation_preserved_embedder_data();
++  *owner = OwnerOf(data);
++  if (v8::internal::IsJSObject(data)) return 2;
 +#endif
 +  return 1;
 +}
@@ -851,6 +859,15 @@ index db261fc8..0268ec8b 100644
 +  return *reinterpret_cast<void**>(&data);
 +#else
 +  return nullptr;
++#endif
++}
++
++void v8_coroutine_microtask_owner_slot(void* v8_isolate, void* slot) {
++#ifdef V8_ENABLE_CONTINUATION_PRESERVED_EMBEDDER_DATA
++  auto* isolate = reinterpret_cast<v8::internal::Isolate*>(v8_isolate);
++  v8::internal::Tagged<v8::internal::Object> data(
++      *reinterpret_cast<v8::internal::Address*>(slot));
++  isolate->isolate_data()->set_continuation_preserved_embedder_data(data);
 +#endif
 +}
 +
