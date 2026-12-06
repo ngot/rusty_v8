@@ -17,7 +17,7 @@ index 82769a8d..5b70f6ba 100644
  
    /**
 diff --git i/src/api/api.cc w/src/api/api.cc
-index 6298f80d..93009c40 100644
+index 6298f80d..71d4e8f5 100644
 --- i/src/api/api.cc
 +++ w/src/api/api.cc
 @@ -26,6 +26,7 @@
@@ -40,7 +40,7 @@ index 6298f80d..93009c40 100644
  void HeapProfiler::SetGetDetachednessCallback(GetDetachednessCallback callback,
                                                void* data) {
    reinterpret_cast<i::HeapProfiler*>(this)->SetGetDetachednessCallback(callback,
-@@ -12742,6 +12748,347 @@ std::string SourceLocation::ToString() const {
+@@ -12742,6 +12748,392 @@ std::string SourceLocation::ToString() const {
  
  }  // namespace v8
  
@@ -84,6 +84,15 @@ index 6298f80d..93009c40 100644
 +}
 +
 +}  // namespace
++
++namespace v8::internal {
++// LocalHeap::Park and Unpark are private; LocalHeap befriends this class.
++class CoroutineHeapParker {
++ public:
++  static void Park(LocalHeap* heap) { heap->Park(); }
++  static void Unpark(LocalHeap* heap) { heap->Unpark(); }
++};
++}  // namespace v8::internal
 +
 +extern "C" {
 +
@@ -292,6 +301,42 @@ index 6298f80d..93009c40 100644
 +  return *v8::Utils::ToLocal(object);
 +}
 +
++// ---------------------------------------------------------------------------
++// Parking an isolate's main thread.
++//
++// With a shared heap (--shared-heap, implied by --harmony-struct) a shared GC
++// takes a global safepoint: every isolate's main thread must reach one before
++// it starts, and a thread that is idle outside V8 (an event loop waiting in
++// epoll) never does, so the GC waits for it. An embedder parks the main
++// thread's LocalHeap for the time its thread is outside V8 and unparks it
++// before it touches the heap again; a parked thread counts as at a safepoint.
++// Unpark blocks while a GC that began meanwhile runs, and performs a GC
++// another isolate requested of this one (the shared space isolate's main
++// thread runs the shared GCs).
++//
++// Both calls are for the isolate's own thread, outside any handle use: no
++// Local, Global access or V8 call between them. They are cheap (one atomic
++// exchange), and a no-op in effect when the isolate has no shared space, but
++// an embedder should skip them then.
++
++// Returns 1 when `v8_isolate` is attached to a shared space (the shared heap
++// is on), else 0.
++int v8_coroutine_has_shared_space(void* v8_isolate) {
++  return reinterpret_cast<i::Isolate*>(v8_isolate)->has_shared_space() ? 1 : 0;
++}
++
++// Parks the isolate's main-thread LocalHeap. The isolate must not be parked.
++void v8_coroutine_heap_park(void* v8_isolate) {
++  i::CoroutineHeapParker::Park(
++      reinterpret_cast<i::Isolate*>(v8_isolate)->main_thread_local_heap());
++}
++
++// Unparks it; blocks while a GC that started meanwhile runs.
++void v8_coroutine_heap_unpark(void* v8_isolate) {
++  i::CoroutineHeapParker::Unpark(
++      reinterpret_cast<i::Isolate*>(v8_isolate)->main_thread_local_heap());
++}
++
 +}  // extern "C"
 +
  #ifdef ENABLE_SLOW_DCHECKS
@@ -390,7 +435,7 @@ index 6298f80d..93009c40 100644
 +}  // extern "C"
 diff --git i/src/base/coroutine-local.h w/src/base/coroutine-local.h
 new file mode 100644
-index 00000000..184b483a
+index 00000000..67f3c79c
 --- /dev/null
 +++ w/src/base/coroutine-local.h
 @@ -0,0 +1,143 @@
@@ -420,7 +465,7 @@ index 00000000..184b483a
 +#include "src/base/base-export.h"
 +
 +// Bumped whenever the table layout or the exported functions change.
-+#define V8_COROUTINE_PATCH_VERSION 21
++#define V8_COROUTINE_PATCH_VERSION 22
 +
 +namespace v8_coroutine {
 +
@@ -1374,7 +1419,7 @@ index 10fb8796..d2af50b3 100644
  V8_TLS_DEFINE_GETTER(LocalHeap::TryGetCurrent, LocalHeap*,
                       g_current_local_heap_)
 diff --git i/src/heap/local-heap.h w/src/heap/local-heap.h
-index f8ab0c6d..9e2dbabf 100644
+index f8ab0c6d..0edddf78 100644
 --- i/src/heap/local-heap.h
 +++ w/src/heap/local-heap.h
 @@ -13,6 +13,7 @@
@@ -1395,6 +1440,14 @@ index f8ab0c6d..9e2dbabf 100644
  
  // LocalHeap is used by the GC to track all threads with heap access in order to
  // stop them before performing a collection. LocalHeaps can be either Parked or
+@@ -439,6 +439,7 @@ class V8_EXPORT_PRIVATE LocalHeap {
+   friend class IsolateSafepoint;
+   friend class IsolateSafepointScope;
+   friend class ParkedScope;
++  friend class CoroutineHeapParker;  // oden coroutine patch
+   friend class UnparkedScope;
+   friend class GCRootsProviderScope;
+   friend class WriteBarrierModeScope;
 diff --git i/src/logging/log.cc w/src/logging/log.cc
 index 9858c540..0199d009 100644
 --- i/src/logging/log.cc

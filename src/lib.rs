@@ -202,6 +202,7 @@ pub use template::*;
 pub use value_deserializer::ValueDeserializer;
 pub use value_deserializer::ValueDeserializerHelper;
 pub use value_deserializer::ValueDeserializerImpl;
+pub use value_serializer::SharedValueConveyor;
 pub use value_serializer::ValueSerializer;
 pub use value_serializer::ValueSerializerHelper;
 pub use value_serializer::ValueSerializerImpl;

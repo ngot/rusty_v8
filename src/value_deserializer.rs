@@ -7,6 +7,7 @@ use crate::Local;
 use crate::Object;
 use crate::PinScope;
 use crate::SharedArrayBuffer;
+use crate::value_serializer::SharedValueConveyor;
 use crate::String;
 use crate::Value;
 use crate::WasmModuleObject;
@@ -79,6 +80,29 @@ unsafe extern "C" fn v8__ValueDeserializer__Delegate__GetSharedArrayBufferFromId
   {
     None => std::ptr::null(),
     Some(x) => x.as_non_null().as_ptr(),
+  }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn v8__ValueDeserializer__Delegate__GetSharedValueConveyor(
+  this: &CxxValueDeserializerDelegate,
+  isolate: *mut RealIsolate,
+) -> *const std::ffi::c_void {
+  let value_deserializer_heap =
+    unsafe { ValueDeserializerHeap::dispatch(this) };
+  let mut isolate = unsafe { Isolate::from_raw_ptr(isolate) };
+  let scope = unsafe { CallbackScope::new(&mut isolate) };
+  let scope = pin!(scope);
+  let scope = &mut scope.init();
+  let context = Local::new(scope, &value_deserializer_heap.context);
+  let mut scope = { ContextScope::new(scope, context) };
+
+  match value_deserializer_heap
+    .value_deserializer_impl
+    .get_shared_value_conveyor(&mut scope)
+  {
+    None => std::ptr::null(),
+    Some(conveyor) => conveyor.as_raw(),
   }
 }
 
@@ -207,6 +231,23 @@ pub trait ValueDeserializerImpl {
     let msg = String::new(
       scope,
       "Deno deserializer: get_shared_array_buffer_from_id not implemented",
+    )
+    .unwrap();
+    let exc = Exception::error(scope, msg);
+    scope.throw_exception(exc);
+    None
+  }
+
+  /// The conveyor `ValueSerializerImpl::adopt_shared_value_conveyor` received
+  /// when the bytes were written, for a message that holds shared values. It
+  /// must outlive the deserializer. The default throws.
+  fn get_shared_value_conveyor<'a>(
+    &'a self,
+    scope: &mut PinScope<'_, '_>,
+  ) -> Option<&'a SharedValueConveyor> {
+    let msg = String::new(
+      scope,
+      "Deno deserializer: get_shared_value_conveyor not implemented",
     )
     .unwrap();
     let exc = Exception::error(scope, msg);
