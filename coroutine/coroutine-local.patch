@@ -390,10 +390,10 @@ index 6298f80d..93009c40 100644
 +}  // extern "C"
 diff --git i/src/base/coroutine-local.h w/src/base/coroutine-local.h
 new file mode 100644
-index 00000000..f5344288
+index 00000000..184b483a
 --- /dev/null
 +++ w/src/base/coroutine-local.h
-@@ -0,0 +1,138 @@
+@@ -0,0 +1,143 @@
 +// Copyright 2026 the v8-coroutine authors. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -420,7 +420,7 @@ index 00000000..f5344288
 +#include "src/base/base-export.h"
 +
 +// Bumped whenever the table layout or the exported functions change.
-+#define V8_COROUTINE_PATCH_VERSION 20
++#define V8_COROUTINE_PATCH_VERSION 21
 +
 +namespace v8_coroutine {
 +
@@ -522,6 +522,11 @@ index 00000000..f5344288
 +// that new jobs captured through `Isolate::SetContinuationPreservedEmbedderData`
 +// or `v8_coroutine_microtask_owner_slot` comes back as itself.
 +void* v8_coroutine_microtask_data(void* isolate, void* queue);
++// Every job queued from now on in the default queue remembers `turn`, the
++// embedder's id of the unit of work that queued it; 0 is none.
++void v8_coroutine_microtask_turn(void* isolate, uint32_t turn);
++// The turn that queued the default queue's first job, or -1 when it is empty.
++int64_t v8_coroutine_microtask_peek_turn(void* isolate);
 +// Sets the continuation preserved embedder data that new jobs capture to the
 +// object a persistent (global) handle holds, given the handle's slot (the
 +// pointer a `v8::Global` wraps). Needs no HandleScope and no Locker.
@@ -637,6 +642,29 @@ index a75d06db..d062e581 100644
  }
  
  // static
+diff --git i/src/builtins/builtins-microtask-queue-gen.cc w/src/builtins/builtins-microtask-queue-gen.cc
+index 36f37918..8ccb8368 100644
+--- i/src/builtins/builtins-microtask-queue-gen.cc
++++ w/src/builtins/builtins-microtask-queue-gen.cc
+@@ -771,9 +771,16 @@ TF_BUILTIN(EnqueueMicrotask, MicrotaskQueueBuiltinsAssembler) {
+ 
+   // |microtask_queue| has an unused slot to store |microtask|.
+   {
+-    StoreNoWriteBarrier(MachineType::PointerRepresentation(), ring_buffer,
+-                        CalculateRingBufferOffset(capacity, start, size),
++    TNode<IntPtrT> slot = CalculateRingBufferOffset(capacity, start, size);
++    StoreNoWriteBarrier(MachineType::PointerRepresentation(), ring_buffer, slot,
+                         BitcastTaggedToWord(microtask));
++    // v8-coroutine: the job remembers the turn that queued it.
++    TNode<RawPtrT> turn_ring = Load<RawPtrT>(
++        microtask_queue, IntPtrConstant(MicrotaskQueue::kTurnRingOffset));
++    TNode<IntPtrT> turn = Load<IntPtrT>(
++        microtask_queue, IntPtrConstant(MicrotaskQueue::kCurrentTurnOffset));
++    StoreNoWriteBarrier(MachineType::PointerRepresentation(), turn_ring, slot,
++                        turn);
+     StoreNoWriteBarrier(MachineType::PointerRepresentation(), microtask_queue,
+                         IntPtrConstant(MicrotaskQueue::kSizeOffset),
+                         IntPtrAdd(size, IntPtrConstant(1)));
 diff --git i/src/codegen/compilation-cache.cc w/src/codegen/compilation-cache.cc
 index d4a23d14..c15df587 100644
 --- i/src/codegen/compilation-cache.cc
@@ -785,7 +813,7 @@ index 9c5cc6b6..19ab94a2 100644
  #undef FIELD_ACCESSOR
  #undef THREAD_LOCAL_TOP_ACCESSOR
 diff --git i/src/execution/microtask-queue.cc w/src/execution/microtask-queue.cc
-index db261fc8..ab6a7e0d 100644
+index db261fc8..2dfdacb5 100644
 --- i/src/execution/microtask-queue.cc
 +++ w/src/execution/microtask-queue.cc
 @@ -15,6 +15,7 @@
@@ -796,7 +824,70 @@ index db261fc8..ab6a7e0d 100644
  #include "src/base/logging.h"
  #include "src/execution/isolate.h"
  #include "src/handles/handle-scope-implementer-inl.h"
-@@ -380,3 +381,108 @@ void MicrotaskQueue::ResizeBuffer(intptr_t new_capacity) {
+@@ -36,6 +37,11 @@ const size_t MicrotaskQueue::kStartOffset = OFFSET_OF(MicrotaskQueue, start_);
+ const size_t MicrotaskQueue::kFinishedMicrotaskCountOffset =
+     OFFSET_OF(MicrotaskQueue, finished_microtask_count_);
+ 
++const size_t MicrotaskQueue::kTurnRingOffset =
++    OFFSET_OF(MicrotaskQueue, turn_ring_);
++const size_t MicrotaskQueue::kCurrentTurnOffset =
++    OFFSET_OF(MicrotaskQueue, current_turn_);
++
+ const intptr_t MicrotaskQueue::kMinimumCapacity = 8;
+ 
+ // static
+@@ -98,6 +104,7 @@ MicrotaskQueue::~MicrotaskQueue() {
+   }
+ #endif  // V8_CPPGC_MICROTASK_QUEUE
+   delete[] ring_buffer_;
++  delete[] turn_ring_;
+ }
+ 
+ #ifdef V8_CPPGC_MICROTASK_QUEUE
+@@ -160,6 +167,8 @@ void MicrotaskQueue::EnqueueMicrotask(Tagged<Microtask> microtask) {
+ 
+   DCHECK_LT(size_, capacity_);
+   ring_buffer_[(start_ + size_) % capacity_] = microtask.ptr();
++  // v8-coroutine: the job remembers the turn that queued it.
++  turn_ring_[(start_ + size_) % capacity_] = current_turn_;  // Mirrors the builtin.
+   ++size_;
+ }
+ 
+@@ -249,6 +258,8 @@ int MicrotaskQueue::RunMicrotasks(Isolate* isolate) {
+     DCHECK(maybe_result.is_null());
+     delete[] ring_buffer_;
+     ring_buffer_ = nullptr;
++    delete[] turn_ring_;
++    turn_ring_ = nullptr;
+     capacity_ = 0;
+     size_ = 0;
+     start_ = 0;
+@@ -293,6 +304,8 @@ void MicrotaskQueue::IterateMicrotasks(RootVisitor* visitor) {
+ void MicrotaskQueue::ClearMicrotasks() {
+   delete[] ring_buffer_;
+   ring_buffer_ = nullptr;
++  delete[] turn_ring_;
++  turn_ring_ = nullptr;
+   capacity_ = 0;
+   size_ = 0;
+   start_ = 0;
+@@ -368,15 +381,136 @@ Tagged<Microtask> MicrotaskQueue::get(intptr_t index) const {
+ void MicrotaskQueue::ResizeBuffer(intptr_t new_capacity) {
+   DCHECK_LE(size_, new_capacity);
+   Address* new_ring_buffer = new Address[new_capacity];
++  Address* new_turn_ring = new Address[new_capacity];
+   for (intptr_t i = 0; i < size_; ++i) {
+     new_ring_buffer[i] = ring_buffer_[(start_ + i) % capacity_];
++    new_turn_ring[i] = turn_ring_[(start_ + i) % capacity_];
+   }
+ 
+   delete[] ring_buffer_;
++  delete[] turn_ring_;
+   ring_buffer_ = new_ring_buffer;
++  turn_ring_ = new_turn_ring;
+   capacity_ = new_capacity;
+   start_ = 0;
+ }
  
  }  // namespace internal
  }  // namespace v8
@@ -840,6 +931,18 @@ index db261fc8..ab6a7e0d 100644
 +  return OwnerOf(queue->get(0)->continuation_preserved_embedder_data());
 +#endif
 +  return 0;
++}
++
++void v8_coroutine_microtask_turn(void* v8_isolate, uint32_t turn) {
++  auto* isolate = reinterpret_cast<v8::internal::Isolate*>(v8_isolate);
++  isolate->default_microtask_queue()->set_current_turn(turn);
++}
++
++int64_t v8_coroutine_microtask_peek_turn(void* v8_isolate) {
++  auto* isolate = reinterpret_cast<v8::internal::Isolate*>(v8_isolate);
++  v8::internal::MicrotaskQueue* queue = isolate->default_microtask_queue();
++  if (queue->size() == 0) return -1;
++  return static_cast<int64_t>(queue->turn_at(0));
 +}
 +
 +int v8_coroutine_microtask_take(void* v8_isolate, void* to, intptr_t* owner) {
@@ -905,6 +1008,41 @@ index db261fc8..ab6a7e0d 100644
 +  isolate->isolate_data()->set_continuation_preserved_embedder_data(data);
 +#endif
 +}
+diff --git i/src/execution/microtask-queue.h w/src/execution/microtask-queue.h
+index ef643a9a..aa7e05c8 100644
+--- i/src/execution/microtask-queue.h
++++ w/src/execution/microtask-queue.h
+@@ -136,6 +136,8 @@ class V8_EXPORT_PRIVATE MicrotaskQueue final : public v8::MicrotaskQueue {
+   static const size_t kSizeOffset;
+   static const size_t kStartOffset;
+   static const size_t kFinishedMicrotaskCountOffset;
++  static const size_t kTurnRingOffset;
++  static const size_t kCurrentTurnOffset;
+ 
+   static const intptr_t kMinimumCapacity;
+ 
+@@ -157,6 +159,21 @@ class V8_EXPORT_PRIVATE MicrotaskQueue final : public v8::MicrotaskQueue {
+   intptr_t start_ = 0;
+   Address* ring_buffer_ = nullptr;
+ 
++  // v8-coroutine: turn_ring_[i] is the turn that queued ring_buffer_[i]; the
++  // embedder sets current_turn_ (see v8_coroutine_microtask_turn).
++  // Address-sized so the builtins index it as they do ring_buffer_.
++  Address* turn_ring_ = nullptr;
++  Address current_turn_ = 0;
++
++ public:
++  uint32_t turn_at(intptr_t index) const {
++    return static_cast<uint32_t>(turn_ring_[(start_ + index) % capacity_]);
++  }
++  void set_current_turn(uint32_t turn) { current_turn_ = turn; }
++  uint32_t current_turn() const { return static_cast<uint32_t>(current_turn_); }
++
++ private:
++
+   // The number of finished microtask.
+   intptr_t finished_microtask_count_ = 0;
+ 
 diff --git i/src/execution/stack-guard.cc w/src/execution/stack-guard.cc
 index 33f0a514..69181881 100644
 --- i/src/execution/stack-guard.cc
