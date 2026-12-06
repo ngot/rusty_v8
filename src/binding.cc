@@ -4481,12 +4481,21 @@ bool v8__ValueSerializer__Delegate__GetWasmModuleTransferId(
     v8::ValueSerializer::Delegate* self, v8::Isolate* isolate,
     v8::Local<v8::WasmModuleObject> module, uint32_t* result);
 
+bool v8__ValueSerializer__Delegate__AdoptSharedValueConveyor(
+    v8::ValueSerializer::Delegate* self, v8::Isolate* isolate, void* conveyor);
+
 void* v8__ValueSerializer__Delegate__ReallocateBufferMemory(
     v8::ValueSerializer::Delegate* self, void* old_buffer, size_t size,
     size_t* actual_size);
 
 void v8__ValueSerializer__Delegate__FreeBufferMemory(
     v8::ValueSerializer::Delegate* self, void* buffer);
+}
+
+extern "C" {
+void v8__SharedValueConveyor__DELETE(void* self) {
+  delete static_cast<v8::SharedValueConveyor*>(self);
+}
 }
 
 struct v8__ValueSerializer__Delegate : public v8::ValueSerializer::Delegate {
@@ -4530,6 +4539,15 @@ struct v8__ValueSerializer__Delegate : public v8::ValueSerializer::Delegate {
             this, isolate, module, &result))
       return v8::Nothing<uint32_t>();
     return v8::Just(result);
+  }
+
+  bool AdoptSharedValueConveyor(v8::Isolate* isolate,
+                                v8::SharedValueConveyor&& conveyor) override {
+    // The Rust side owns the conveyor from here; the callback throws and
+    // returns false when it does not keep it.
+    auto* moved = new v8::SharedValueConveyor(std::move(conveyor));
+    return v8__ValueSerializer__Delegate__AdoptSharedValueConveyor(this, isolate,
+                                                                  moved);
   }
 
   void* ReallocateBufferMemory(void* old_buffer, size_t size,
@@ -4629,6 +4647,9 @@ v8__ValueDeserializer__Delegate__GetSharedArrayBufferFromId(
 v8::WasmModuleObject* v8__ValueDeserializer__Delegate__GetWasmModuleFromId(
     v8::ValueDeserializer::Delegate* self, v8::Isolate* isolate,
     uint32_t clone_id);
+
+const void* v8__ValueDeserializer__Delegate__GetSharedValueConveyor(
+    v8::ValueDeserializer::Delegate* self, v8::Isolate* isolate);
 }
 
 struct v8__ValueDeserializer__Delegate
@@ -4650,6 +4671,12 @@ struct v8__ValueDeserializer__Delegate
     return ptr_to_maybe_local(
         v8__ValueDeserializer__Delegate__GetWasmModuleFromId(this, isolate,
                                                              clone_id));
+  }
+
+  const v8::SharedValueConveyor* GetSharedValueConveyor(
+      v8::Isolate* isolate) override {
+    return static_cast<const v8::SharedValueConveyor*>(
+        v8__ValueDeserializer__Delegate__GetSharedValueConveyor(this, isolate));
   }
 };
 
