@@ -435,7 +435,7 @@ index 6298f80d..71d4e8f5 100644
 +}  // extern "C"
 diff --git i/src/base/coroutine-local.h w/src/base/coroutine-local.h
 new file mode 100644
-index 00000000..67f3c79c
+index 00000000..dfabfae8
 --- /dev/null
 +++ w/src/base/coroutine-local.h
 @@ -0,0 +1,143 @@
@@ -465,7 +465,7 @@ index 00000000..67f3c79c
 +#include "src/base/base-export.h"
 +
 +// Bumped whenever the table layout or the exported functions change.
-+#define V8_COROUTINE_PATCH_VERSION 22
++#define V8_COROUTINE_PATCH_VERSION 23
 +
 +namespace v8_coroutine {
 +
@@ -783,6 +783,61 @@ index 4c65c1a9..69f0cebd 100644
  }
  
  #define PER_ISOLATE_ASSERT_SCOPE_DEFINITION(ScopeType, field, enable)      \
+diff --git i/src/debug/debug.cc w/src/debug/debug.cc
+index b239a5c4..eddafb10 100644
+--- i/src/debug/debug.cc
++++ w/src/debug/debug.cc
+@@ -481,12 +481,24 @@ void Debug::ThreadInit() {
+                       static_cast<base::AtomicWord>(0));
+   thread_local_.break_on_next_function_call_ = false;
+   thread_local_.scheduled_break_on_next_function_call_ = false;
++  // v8-coroutine: a break on the next function call is a request of the isolate, so a thread
++  // that starts takes the one its predecessor left (see ArchiveDebug).
++  thread_local_.break_on_next_function_call_ = carried_break_on_next_function_call_;
++  carried_break_on_next_function_call_ = false;
+   UpdateHookOnFunctionCall();
+   thread_local_.muted_function_ = Smi::zero();
+   thread_local_.muted_position_ = -1;
+ }
+ 
++// v8-coroutine: coroutines switch V8 threads on every suspend, and a break on the next function
++// call (`Debugger.pause` of an idle program) is requested of the isolate, not of the thread that
++// was running: stock V8 archives the flag with that thread and clears it for the next, so the
++// pause was lost for good. It now moves to the thread that runs next, which serves it.
+ char* Debug::ArchiveDebug(char* storage) {
++  if (thread_local_.break_on_next_function_call_) {
++    carried_break_on_next_function_call_ = true;
++    thread_local_.break_on_next_function_call_ = false;
++  }
+   MemCopy(storage, reinterpret_cast<char*>(&thread_local_),
+           ArchiveSpacePerThread());
+   return storage + ArchiveSpacePerThread();
+@@ -495,6 +507,11 @@ char* Debug::ArchiveDebug(char* storage) {
+ char* Debug::RestoreDebug(char* storage) {
+   MemCopy(reinterpret_cast<char*>(&thread_local_), storage,
+           ArchiveSpacePerThread());
++  if (carried_break_on_next_function_call_) {
++    thread_local_.break_on_next_function_call_ = true;
++    carried_break_on_next_function_call_ = false;
++  }
++  UpdateHookOnFunctionCall();
+ 
+   // Enter the isolate.
+   v8::Isolate::Scope isolate_scope(reinterpret_cast<v8::Isolate*>(isolate_));
+diff --git i/src/debug/debug.h w/src/debug/debug.h
+index c2d02feb..d0e38608 100644
+--- i/src/debug/debug.h
++++ w/src/debug/debug.h
+@@ -604,6 +604,9 @@ class V8_EXPORT_PRIVATE Debug {
+   // Debugger needs to be notified on every new function call.
+   // Used for stepping and read-only checks
+   bool hook_on_function_call_;
++  // v8-coroutine: a break on the next function call left by the thread archived last, for the
++  // thread that runs next (see Debug::ArchiveDebug).
++  bool carried_break_on_next_function_call_ = false;
+   // Suppress debug events.
+   bool is_suppressed_;
+   // Running liveedit.
 diff --git i/src/execution/isolate.cc w/src/execution/isolate.cc
 index c78eb192..4018b480 100644
 --- i/src/execution/isolate.cc
