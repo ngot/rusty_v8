@@ -784,19 +784,10 @@ index 4c65c1a9..69f0cebd 100644
  
  #define PER_ISOLATE_ASSERT_SCOPE_DEFINITION(ScopeType, field, enable)      \
 diff --git i/src/debug/debug.cc w/src/debug/debug.cc
-index b239a5c4..eddafb10 100644
+index b239a5c4..2a154594 100644
 --- i/src/debug/debug.cc
 +++ w/src/debug/debug.cc
-@@ -481,12 +481,24 @@ void Debug::ThreadInit() {
-                       static_cast<base::AtomicWord>(0));
-   thread_local_.break_on_next_function_call_ = false;
-   thread_local_.scheduled_break_on_next_function_call_ = false;
-+  // v8-coroutine: a break on the next function call is a request of the isolate, so a thread
-+  // that starts takes the one its predecessor left (see ArchiveDebug).
-+  thread_local_.break_on_next_function_call_ = carried_break_on_next_function_call_;
-+  carried_break_on_next_function_call_ = false;
-   UpdateHookOnFunctionCall();
-   thread_local_.muted_function_ = Smi::zero();
+@@ -486,15 +486,29 @@ void Debug::ThreadInit() {
    thread_local_.muted_position_ = -1;
  }
  
@@ -812,23 +803,45 @@ index b239a5c4..eddafb10 100644
    MemCopy(storage, reinterpret_cast<char*>(&thread_local_),
            ArchiveSpacePerThread());
    return storage + ArchiveSpacePerThread();
-@@ -495,6 +507,11 @@ char* Debug::ArchiveDebug(char* storage) {
+ }
+ 
  char* Debug::RestoreDebug(char* storage) {
++  // The live state a top-level Locker left (FreeThreadResources) counts as carried too.
++  bool pending = carried_break_on_next_function_call_ ||
++                 thread_local_.break_on_next_function_call_;
++  carried_break_on_next_function_call_ = false;
    MemCopy(reinterpret_cast<char*>(&thread_local_), storage,
            ArchiveSpacePerThread());
-+  if (carried_break_on_next_function_call_) {
-+    thread_local_.break_on_next_function_call_ = true;
-+    carried_break_on_next_function_call_ = false;
-+  }
++  if (pending) thread_local_.break_on_next_function_call_ = true;
 +  UpdateHookOnFunctionCall();
  
    // Enter the isolate.
    v8::Isolate::Scope isolate_scope(reinterpret_cast<v8::Isolate*>(isolate_));
 diff --git i/src/debug/debug.h w/src/debug/debug.h
-index c2d02feb..d0e38608 100644
+index c2d02feb..cdbf5d44 100644
 --- i/src/debug/debug.h
 +++ w/src/debug/debug.h
-@@ -604,6 +604,9 @@ class V8_EXPORT_PRIVATE Debug {
+@@ -398,7 +398,18 @@ class V8_EXPORT_PRIVATE Debug {
+   static int ArchiveSpacePerThread();
+   void FreeThreadResources() {}
+   void Iterate(RootVisitor* v);
+-  void InitThread(const ExecutionAccess& lock) { ThreadInit(); }
++  void InitThread(const ExecutionAccess& lock) {
++    // v8-coroutine: a break on the next function call is a request of the isolate, so a thread
++    // that starts takes the one its predecessor left, archived or live (see ArchiveDebug).
++    bool pending = carried_break_on_next_function_call_ ||
++                   thread_local_.break_on_next_function_call_;
++    carried_break_on_next_function_call_ = false;
++    ThreadInit();
++    if (pending) {
++      thread_local_.break_on_next_function_call_ = true;
++      UpdateHookOnFunctionCall();
++    }
++  }
+ 
+   bool CheckExecutionState() { return is_active(); }
+ 
+@@ -604,6 +615,9 @@ class V8_EXPORT_PRIVATE Debug {
    // Debugger needs to be notified on every new function call.
    // Used for stepping and read-only checks
    bool hook_on_function_call_;
