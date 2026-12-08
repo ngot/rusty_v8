@@ -108,6 +108,11 @@ Re-read the `ignored` reasons that depend on V8 behaviour rather than on build f
 
 Run v8_coroutine_rust's checks with the new archive (a draft tag, or `RUSTY_V8_ARCHIVE` and `RUSTY_V8_SRC_BINDING_PATH` pointed at this build).
 
+A test run can link an older archive than the one you point it at, and then fails or passes for the wrong reason.
+The `v8` crate bundles the archive into its rlib, from a copy that the build script made in a shared target directory (`~/.cargo/targets/shared-deps/release/build/v8/<hash>/gn_out/obj/librusty_v8.a` with the Cargo fork), and changing `RUSTY_V8_ARCHIVE` does not rebuild it.
+Before trusting a result, copy the new archive over that file (find the `<hash>` that holds the old size) and rebuild, or confirm with `gdb -batch -ex "disassemble ..."` that the changed function is in the test binary.
+A locally built archive also needs `RUSTFLAGS="-C link-arg=-latomic"`.
+
 | Check          | Command                                                                         | Pass                                         |
 | -------------- | ------------------------------------------------------------------------------- | -------------------------------------------- |
 | 🧪 Patch suite | `coroutine.yml` on this branch                                                  | All 4 targets green                          |
