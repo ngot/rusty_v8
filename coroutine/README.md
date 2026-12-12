@@ -16,6 +16,7 @@ An embedder does not build V8: rusty_v8's own `build.rs` downloads the archive f
 | `coroutine/list-thread-locals.sh`  | Lists V8's current `thread_local`s                                                                                                                                          |
 | `coroutine/check-thread-locals.sh` | Fails when the list and V8 disagree                                                                                                                                         |
 | `coroutine/apply.sh`               | Applies the patch to the `v8` submodule, once                                                                                                                               |
+| `coroutine/debug-state.md`         | Which debugger state is the isolate's and which a thread's, and why two `Debug::ThreadLocal` fields moved out of the archive |
 | `coroutine/UPGRADE.md`             | Rebasing onto a new rusty_v8, repairing the patch, classifying a `thread_local`                                                                                             |
 | `coroutine/LICENSE`                | The patch's license (BSD-3-Clause, as V8)                                                                                                                                   |
 | `.gn`                              | `v8_typed_array_max_size_in_heap = 64` (upstream: 0) and `v8_enable_seeded_array_index_hash = true` (upstream: false, hash flooding), the reasons beside them                |
