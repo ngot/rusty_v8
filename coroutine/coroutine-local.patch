@@ -751,6 +751,51 @@ index d4a23d14..c15df587 100644
      }
    }
  }
+diff --git i/src/codegen/compiler.cc w/src/codegen/compiler.cc
+index af54b3ee..99ec323e 100644
+--- i/src/codegen/compiler.cc
++++ w/src/codegen/compiler.cc
+@@ -721,7 +721,9 @@ void EnsureInfosArrayOnScript(DirectHandle<Script> script,
+   script->set_infos(*infos);
+ }
+ 
+-void UpdateSharedFunctionFlagsAfterCompilation(FunctionLiteral* literal) {
++template <typename IsolateT>
++void UpdateSharedFunctionFlagsAfterCompilation(IsolateT* isolate,
++                                               FunctionLiteral* literal) {
+   Tagged<SharedFunctionInfo> shared_info = *literal->shared_function_info();
+   DCHECK_EQ(shared_info->language_mode(), literal->language_mode());
+ 
+@@ -739,7 +741,19 @@ void UpdateSharedFunctionFlagsAfterCompilation(FunctionLiteral* literal) {
+       literal->has_duplicate_parameters());
+   shared_info->UpdateAndFinalizeExpectedNofPropertiesFromEstimate(literal);
+ 
+-  shared_info->SetScopeInfo(*literal->scope()->scope_info());
++  Tagged<ScopeInfo> scope_info = *literal->scope()->scope_info();
++  // The inferred name (`a.b = function() {}` is `a.b`) reaches the scope info
++  // only from the uncompiled data of a lazy function, and an eagerly compiled
++  // one has none (or one without the name), so a code cache of eagerly
++  // compiled functions would print them as anonymous. Store the name the
++  // parser inferred.
++  if (shared_info->inferred_name()->length() == 0 &&
++      scope_info->HasInferredFunctionName() &&
++      !IsString(scope_info->InferredFunctionName())) {
++    Tagged<String> inferred = *literal->GetInferredName(isolate);
++    if (inferred->length() != 0) scope_info->SetInferredFunctionName(inferred);
++  }
++  shared_info->SetScopeInfo(scope_info);
+ }
+ 
+ // Finalize a single compilation job. This function can return
+@@ -837,7 +851,7 @@ bool IterativelyExecuteAndFinalizeUnoptimizedCompilationJobs(
+       continue;
+     }
+ 
+-    UpdateSharedFunctionFlagsAfterCompilation(literal);
++    UpdateSharedFunctionFlagsAfterCompilation(isolate, literal);
+ 
+     auto finalization_status = FinalizeSingleUnoptimizedCompilationJob(
+         job.get(), shared_info, isolate,
 diff --git i/src/common/assert-scope.cc w/src/common/assert-scope.cc
 index 4c65c1a9..69f0cebd 100644
 --- i/src/common/assert-scope.cc
