@@ -66,8 +66,9 @@ fn a_new_isolate_is_announced_before_its_first_task() {
     );
 
     // A cleanup task for a collected FinalizationRegistry entry is posted to
-    // the platform, so the isolate posts after it was announced.
-    {
+    // the platform, so the isolate posts after it was announced. The context
+    // stays alive (the registry must outlive the collected object) in a global.
+    let _context = {
       v8::scope!(let scope, &mut second);
       let context = v8::Context::new(scope, Default::default());
       let scope = &mut v8::ContextScope::new(scope, context);
@@ -81,8 +82,16 @@ fn a_new_isolate_is_announced_before_its_first_task() {
         .unwrap()
         .run(scope)
         .unwrap();
+      v8::Global::new(scope, context)
+    };
+    // Collection can take a few passes, and the cleanup task is posted after.
+    for _ in 0..100 {
+      second.low_memory_notification();
+      if events.lock().unwrap().contains(&Event::Posted(address)) {
+        break;
+      }
+      std::thread::sleep(std::time::Duration::from_millis(20));
     }
-    second.low_memory_notification();
 
     let events = events.lock().unwrap();
     let created = events.iter().position(|e| *e == Event::Created(address));
