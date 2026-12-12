@@ -711,7 +711,7 @@ index 36f37918..8ccb8368 100644
                          IntPtrConstant(MicrotaskQueue::kSizeOffset),
                          IntPtrAdd(size, IntPtrConstant(1)));
 diff --git i/src/codegen/compilation-cache.cc w/src/codegen/compilation-cache.cc
-index d4a23d14..c15df587 100644
+index d4a23d14..8e57ec4c 100644
 --- i/src/codegen/compilation-cache.cc
 +++ w/src/codegen/compilation-cache.cc
 @@ -95,13 +95,29 @@ void CompilationCacheEval::Age() {
@@ -751,6 +751,24 @@ index d4a23d14..c15df587 100644
      }
    }
  }
+@@ -156,7 +172,16 @@ CompilationCacheScript::LookupResult CompilationCacheScript::Lookup(
+ void CompilationCacheScript::Put(
+     Handle<String> source, DirectHandle<SharedFunctionInfo> function_info) {
+   Handle<CompilationCacheTable> table = GetTable();
+-  table_ = *CompilationCacheTable::PutScript(table, source, kNullMaybeHandle,
++  // A wrapped function's entry is keyed on its wrapper's parameter names too,
++  // as its lookup is. Without them the put never finds the entry a lookup
++  // matches, so it adds another one every time and the lookup keeps returning
++  // the first.
++  MaybeHandle<FixedArray> wrapped_arguments;
++  Tagged<Script> script = Cast<Script>(function_info->script());
++  if (script->is_wrapped()) {
++    wrapped_arguments = handle(script->wrapped_arguments(), isolate());
++  }
++  table_ = *CompilationCacheTable::PutScript(table, source, wrapped_arguments,
+                                              function_info, isolate());
+ }
+ 
 diff --git i/src/codegen/compiler.cc w/src/codegen/compiler.cc
 index af54b3ee..99ec323e 100644
 --- i/src/codegen/compiler.cc
