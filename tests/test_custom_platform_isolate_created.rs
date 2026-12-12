@@ -10,13 +10,48 @@ enum Event {
 
 struct Recorder(Arc<Mutex<Vec<Event>>>);
 
-impl v8::PlatformImpl for Recorder {
-  fn post_task(&self, isolate_ptr: *mut c_void, _task: v8::Task) {
+impl Recorder {
+  fn posted(&self, isolate_ptr: *mut c_void) {
     self
       .0
       .lock()
       .unwrap()
       .push(Event::Posted(isolate_ptr as usize));
+  }
+}
+
+// Every kind of post is recorded and the task dropped unrun: the default of a
+// post method runs the task at once, which V8 forbids while it collects
+// garbage (it posts a FinalizationRegistry cleanup there, non-nestable).
+impl v8::PlatformImpl for Recorder {
+  fn post_task(&self, isolate_ptr: *mut c_void, _task: v8::Task) {
+    self.posted(isolate_ptr);
+  }
+
+  fn post_non_nestable_task(&self, isolate_ptr: *mut c_void, _task: v8::Task) {
+    self.posted(isolate_ptr);
+  }
+
+  fn post_delayed_task(
+    &self,
+    isolate_ptr: *mut c_void,
+    _task: v8::Task,
+    _delay_in_seconds: f64,
+  ) {
+    self.posted(isolate_ptr);
+  }
+
+  fn post_non_nestable_delayed_task(
+    &self,
+    isolate_ptr: *mut c_void,
+    _task: v8::Task,
+    _delay_in_seconds: f64,
+  ) {
+    self.posted(isolate_ptr);
+  }
+
+  fn post_idle_task(&self, isolate_ptr: *mut c_void, _task: v8::IdleTask) {
+    self.posted(isolate_ptr);
   }
 
   fn isolate_created(&self, isolate_ptr: *mut c_void) {
