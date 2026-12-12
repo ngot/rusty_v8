@@ -3204,6 +3204,8 @@ void v8__Platform__CustomPlatform__BASE__PostNonNestableDelayedTask(
 void v8__Platform__CustomPlatform__BASE__PostIdleTask(void* context,
                                                       void* isolate,
                                                       v8::IdleTask* task);
+void v8__Platform__CustomPlatform__BASE__IsolateCreated(void* context,
+                                                        void* isolate);
 void v8__Platform__CustomPlatform__BASE__DROP(void* context);
 }
 
@@ -3301,7 +3303,7 @@ class CustomPlatform : public v8::platform::DefaultPlatform {
   std::shared_ptr<v8::TaskRunner> GetForegroundTaskRunner(
       v8::Isolate* isolate, v8::TaskPriority priority) override {
     auto original = DefaultPlatform::GetForegroundTaskRunner(isolate, priority);
-    std::lock_guard<std::mutex> lock(mutex_);
+    std::unique_lock<std::mutex> lock(mutex_);
     auto key = std::make_pair(isolate, priority);
     auto it = runners_.find(key);
     if (it != runners_.end()) {
@@ -3311,6 +3313,15 @@ class CustomPlatform : public v8::platform::DefaultPlatform {
     auto custom =
         std::make_shared<CustomTaskRunner>(original, context_, isolate);
     runners_[key] = custom;
+    lock.unlock();
+    // A new wrapper means V8 is setting up an isolate (or setting it up
+    // again at an address a disposed one had), and it happens before the
+    // isolate posts its first task. Tell Rust, which cannot otherwise tell
+    // such an isolate from a late task of the disposed one.
+    // The wrapper of a disposed isolate that a late job still holds keeps
+    // being returned for that address, and then no signal comes.
+    v8__Platform__CustomPlatform__BASE__IsolateCreated(
+        context_, static_cast<void*>(isolate));
     return custom;
   }
 
