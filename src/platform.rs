@@ -227,6 +227,19 @@ pub trait PlatformImpl: Send + Sync {
   fn post_idle_task(&self, isolate_ptr: *mut std::ffi::c_void, task: IdleTask) {
     task.run(0.0);
   }
+
+  /// Called when V8 first asks the platform for the foreground task runner
+  /// of an isolate, which is while the isolate is set up and before it posts
+  /// a task. An isolate made at an address a disposed one had gets this call
+  /// again, so a platform that drops the late tasks of disposed isolates can
+  /// tell the new one from them.
+  ///
+  /// It does not come if a job of the disposed isolate still holds that
+  /// isolate's task runner when the new one is made: V8 is then given the old
+  /// runner again.
+  ///
+  /// May be called from any thread.
+  fn isolate_created(&self, isolate_ptr: *mut std::ffi::c_void) {}
 }
 
 // FFI callbacks called from C++ CustomPlatform/CustomTaskRunner.
@@ -283,6 +296,15 @@ unsafe extern "C" fn v8__Platform__CustomPlatform__BASE__PostIdleTask(
 ) {
   let imp = unsafe { &*(context as *const Box<dyn PlatformImpl>) };
   imp.post_idle_task(isolate, IdleTask(task));
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn v8__Platform__CustomPlatform__BASE__IsolateCreated(
+  context: *mut std::ffi::c_void,
+  isolate: *mut std::ffi::c_void,
+) {
+  let imp = unsafe { &*(context as *const Box<dyn PlatformImpl>) };
+  imp.isolate_created(isolate);
 }
 
 #[unsafe(no_mangle)]
