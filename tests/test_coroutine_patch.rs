@@ -29,9 +29,6 @@ unsafe extern "C" {
     isolate: *mut c_void,
     queue: *mut c_void,
   ) -> *mut c_void;
-  fn v8_coroutine_has_shared_space(isolate: *mut c_void) -> c_int;
-  fn v8_coroutine_heap_park(isolate: *mut c_void);
-  fn v8_coroutine_heap_unpark(isolate: *mut c_void);
   fn v8_trace_start(categories: *const *const c_char, count: usize) -> c_int;
   fn v8_trace_stop();
   fn v8_trace_take(data: *mut *const c_char) -> usize;
@@ -91,7 +88,7 @@ fn clearing_the_current_slots_is_allowed() {
 
 #[test]
 fn every_export_links() {
-  let exports: [*const (); 22] = [
+  let exports: [*const (); 19] = [
     v8_coroutine_patch_version as *const (),
     v8_coroutine_slot_count as *const (),
     v8_coroutine_slots_init as *const (),
@@ -102,9 +99,6 @@ fn every_export_links() {
     v8_coroutine_microtask_owner as *const (),
     v8_coroutine_microtask_owner_slot as *const (),
     v8_coroutine_microtask_data as *const (),
-    v8_coroutine_has_shared_space as *const (),
-    v8_coroutine_heap_park as *const (),
-    v8_coroutine_heap_unpark as *const (),
     v8_trace_start as *const (),
     v8_trace_stop as *const (),
     v8_trace_take as *const (),

@@ -97,6 +97,24 @@ rg -n 'SetIsolateThreadLocals' -A25 src/execution/isolate.cc   # what Enter/Exit
 
 Re-read the `ignored` reasons that depend on V8 behaviour rather than on build flags: rows saying "rewritten by Isolate::Enter", "never calls into JS", or "cleared on every call out of Wasm".
 
+### Stack scanning and the stack starts
+
+A suspended coroutine's stack is never scanned by the GC, which is only correct while two flags stay off.
+Check both on every bump (V8 15.2 and 15.8 agree):
+
+| Flag                                  | Where                              | Must be | If it turns on                                                                                       |
+| ------------------------------------- | ---------------------------------- | ------- | ---------------------------------------------------------------------------------------------------- |
+| `v8_enable_direct_handle` (`V8_ENABLE_DIRECT_HANDLE`) | `v8/gni/v8.gni` (default false), `v8/BUILD.gn` | false   | Handles point into the stack, so every suspended stack would have to be scanned                      |
+| `--conservative-stack-scanning` | `v8/src/flags/flag-definitions.h` (read-only true when direct handles are on, else an experimental flag) | off | The GC scans the stack from the stack pointer to `Heap::SetStackStart()`, so a suspended coroutine's stack would be a root range |
+
+The stack starts are two coroutine slots since 15.8: `kStackStart` holds `os_thread_stack_start` (the coroutine's own stack, set by `v8_coroutine_slots_init`) and `kCustomStackStart` holds `custom_thread_stack_start` (an override of `Stack::SetCurrentThreadStackStart` or `cppgc::StackStartScope`, zero in a new coroutine, since it names a frame of one stack).
+`Stack::GetEffectiveStackStart()` is what `Heap::SetStackStart()` reads on every `Isolate::Enter`; re-run the searches above and `rg -n 'GetEffectiveStackStart|HasCustomCurrentThreadStackStart|ValidateStackSegment' src` after each bump.
+
+### The Rust side
+
+rusty_v8 keeps Rust `thread_local!` state too, and `check-thread-locals.sh` lists it against `coroutine/rust_thread_locals.txt`.
+`scope_owner::OWNER` (the isolate that owns the scopes open on the thread, and their count) is `patched`: `v8_coroutine::Coroutine::resume` swaps it through `v8::exchange_scope_owner`, so every coroutine counts its own scopes and starts with none.
+
 ## 🍎 Build gotchas (macOS)
 
 | Symptom                                                                                          | Fix                                                                                                                                                                                         |

@@ -1,0 +1,4 @@
+# Every thread_local! in the Rust source (src/*.rs), as check-thread-locals.sh lists them.
+# Format: <file>: static <NAME><TAB><patched: why | ignored: why>.
+src/isolate.rs: static CURRENT_THREAD_ID	ignored: names the OS thread an isolate was created on (IsolateLiveness::home_thread) and is only compared with itself; the coroutines of one OS thread share it on purpose, since the isolate stays on that thread
+src/scope.rs: static OWNER	patched: the isolate that owns the scopes open on the thread and how many there are; a coroutine's open scopes are its own, so v8_coroutine::Coroutine::resume swaps it with `v8::exchange_scope_owner` (a new coroutine starts with none); tests in v8_coroutine_rust v8-coroutine/tests/scope_owner.rs
