@@ -167,55 +167,6 @@ unsafe extern "C" fn v8__ValueSerializer__Delegate__GetWasmModuleTransferId(
   }
 }
 
-/// A shared value conveyor: it keeps the shared objects a serialized message
-/// refers to alive until the message is deserialized for the last time.
-/// V8 hands one to the serializer's delegate the first time a shared struct or
-/// shared array is written; the embedder keeps it beside the serialized bytes
-/// and gives it back to the deserializer, in any isolate of the same group.
-/// It holds persistent handles owned by the group's shared space isolate, so
-/// it may move to another thread. Dropping it releases the objects.
-pub struct SharedValueConveyor(std::ptr::NonNull<c_void>);
-
-// SAFETY: the conveyor's handles belong to the shared space isolate, which
-// guards them with its own lock; V8 documents moving one between isolates.
-unsafe impl Send for SharedValueConveyor {}
-
-impl SharedValueConveyor {
-  pub(crate) fn as_raw(&self) -> *const c_void {
-    self.0.as_ptr()
-  }
-}
-
-impl Drop for SharedValueConveyor {
-  fn drop(&mut self) {
-    unsafe { v8__SharedValueConveyor__DELETE(self.0.as_ptr()) };
-  }
-}
-
-unsafe extern "C" {
-  fn v8__SharedValueConveyor__DELETE(this: *mut c_void);
-}
-
-#[unsafe(no_mangle)]
-unsafe extern "C" fn v8__ValueSerializer__Delegate__AdoptSharedValueConveyor(
-  this: &CxxValueSerializerDelegate,
-  isolate: *mut RealIsolate,
-  conveyor: *mut c_void,
-) -> bool {
-  let value_serializer_heap = unsafe { ValueSerializerHeap::dispatch(this) };
-  let mut isolate = unsafe { Isolate::from_raw_ptr(isolate) };
-  let scope = unsafe { CallbackScope::new(&mut isolate) };
-  let scope = pin!(scope);
-  let scope = &mut scope.init();
-  let context = Local::new(scope, &value_serializer_heap.context);
-  let mut scope = ContextScope::new(scope, context);
-  let conveyor =
-    SharedValueConveyor(std::ptr::NonNull::new(conveyor).expect("conveyor"));
-  value_serializer_heap
-    .value_serializer_impl
-    .adopt_shared_value_conveyor(&mut scope, conveyor)
-}
-
 #[unsafe(no_mangle)]
 unsafe extern "C" fn v8__ValueSerializer__Delegate__ReallocateBufferMemory(
   this: &CxxValueSerializerDelegate,
@@ -368,21 +319,6 @@ pub trait ValueSerializerImpl {
     None
   }
 
-  /// Called once, when the first shared struct or shared array is written.
-  /// Keep `conveyor` beside the serialized bytes, as long as they can still be
-  /// deserialized, and return true; or throw and return false. The default
-  /// throws a data clone error, as a V8 without the hook does.
-  fn adopt_shared_value_conveyor(
-    &self,
-    scope: &mut PinScope<'_, '_>,
-    _conveyor: SharedValueConveyor,
-  ) -> bool {
-    let message = String::new(scope, "shared value could not be cloned.")
-      .unwrap();
-    self.throw_data_clone_error(scope, message);
-    false
-  }
-
   fn get_wasm_module_transfer_id(
     &self,
     scope: &mut PinScope<'_, '_>,
@@ -422,6 +358,22 @@ impl ValueSerializerHeap<'_> {
     let delegate =
       unsafe { addr_of!((*buf.as_ptr()).cxx_value_serializer_delegate) };
     FieldOffset::from_ptrs(buf.as_ptr(), delegate)
+  }
+
+  fn get_cxx_value_serializer_offset() -> FieldOffset<CxxValueSerializer> {
+    let buf = std::mem::MaybeUninit::<Self>::uninit();
+    let serializer = unsafe { addr_of!((*buf.as_ptr()).cxx_value_serializer) };
+    FieldOffset::from_ptrs(buf.as_ptr(), serializer)
+  }
+
+  /// Panics unless the `Local`s of the scopes open on this thread belong to
+  /// the isolate of the serializer. Every `CxxValueSerializer` is embedded in
+  /// a `ValueSerializerHeap`.
+  fn assert_locals_in_isolate_of(cxx_value_serializer: &CxxValueSerializer) {
+    let heap: &ValueSerializerHeap = unsafe {
+      Self::get_cxx_value_serializer_offset().to_embedder(cxx_value_serializer)
+    };
+    heap.context.assert_locals_in_same_isolate();
   }
 
   /// Starting from 'this' pointer a ValueSerializerHeap ref can be created
@@ -464,6 +416,9 @@ pub trait ValueSerializerHelper {
     context: Local<Context>,
     value: Local<Value>,
   ) -> Option<bool> {
+    ValueSerializerHeap::assert_locals_in_isolate_of(
+      self.get_cxx_value_serializer(),
+    );
     unsafe {
       v8__ValueSerializer__WriteValue(
         cast_to_ptr(self.get_cxx_value_serializer()),
@@ -516,6 +471,9 @@ pub trait ValueSerializerHelper {
     transfer_id: u32,
     array_buffer: Local<ArrayBuffer>,
   ) {
+    ValueSerializerHeap::assert_locals_in_isolate_of(
+      self.get_cxx_value_serializer(),
+    );
     unsafe {
       v8__ValueSerializer__TransferArrayBuffer(
         cast_to_ptr(self.get_cxx_value_serializer()),
