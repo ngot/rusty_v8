@@ -390,7 +390,7 @@ index 5e9bbb96..baa5dcf1 100644
 +}  // extern "C"
 diff --git i/src/base/coroutine-local.h w/src/base/coroutine-local.h
 new file mode 100644
-index 00000000..8eece6f3
+index 00000000..59f88630
 --- /dev/null
 +++ w/src/base/coroutine-local.h
 @@ -0,0 +1,145 @@
@@ -420,7 +420,7 @@ index 00000000..8eece6f3
 +#include "src/base/base-export.h"
 +
 +// Bumped whenever the table layout or the exported functions change.
-+#define V8_COROUTINE_PATCH_VERSION 25
++#define V8_COROUTINE_PATCH_VERSION 26
 +
 +namespace v8_coroutine {
 +
@@ -1867,6 +1867,180 @@ index d4a36e52..f013fac3 100644
  
    const uint32_t* data_32 = static_cast<const uint32_t*>(data);
    std::span<const uint32_t> data_span(data_32, length / 4);
+diff --git i/src/objects/module.cc w/src/objects/module.cc
+index c5cfc725..f01510f4 100644
+--- i/src/objects/module.cc
++++ w/src/objects/module.cc
+@@ -142,8 +142,8 @@ void Module::RecordErrorInternal(Isolate* isolate, Tagged<Object> error) {
+ void Module::ResetGraph(Isolate* isolate, Handle<Module> module) {
+   MatchState(
+       module,
+-      [](DirectHandle<InState<Module, kUnlinked, kLinked, kEvaluatingAsync,
+-                              kEvaluated, kEvaluatedError>>
++      [](DirectHandle<InState<Module, kUnlinked, kLinked, kEvaluating,
++                              kEvaluatingAsync, kEvaluated, kEvaluatedError>>
+              m) {
+ #ifdef DEBUG
+         if (Tagged<SourceTextModule> stm; TryCast(*m, &stm)) {
+@@ -219,15 +219,15 @@ MaybeHandle<Cell> Module::ResolveExport(Isolate* isolate, Handle<Module> module,
+     return SourceTextModule::ResolveExport(
+         isolate,
+         CheckedCast<InState<SourceTextModule, kPreLinking, kLinking, kLinked,
+-                            kEvaluatingAsync, kEvaluated, kEvaluatedError>>(
+-            stm),
++                            kEvaluating, kEvaluatingAsync, kEvaluated,
++                            kEvaluatedError>>(stm),
+         module_specifier, export_name, loc, must_resolve, resolve_set);
+   } else {
+     return SyntheticModule::ResolveExport(
+         isolate,
+         CheckedCast<InState<SyntheticModule, kPreLinking, kLinking, kLinked,
+-                            kEvaluatingAsync, kEvaluated, kEvaluatedError>>(
+-            module),
++                            kEvaluating, kEvaluatingAsync, kEvaluated,
++                            kEvaluatedError>>(module),
+         module_specifier, export_name, loc, must_resolve);
+   }
+ }
+@@ -266,8 +266,10 @@ bool Module::PrepareInstantiate(Isolate* isolate, Handle<Module> module,
+                                 const UserResolveCallbacks& callbacks) {
+   return MatchState(
+       module,
+-      [](DirectHandle<InState<Module, kPreLinking, kLinked, kEvaluatingAsync,
+-                              kEvaluated, kEvaluatedError>>) { return true; },
++      [](DirectHandle<InState<Module, kPreLinking, kLinked, kEvaluating,
++                              kEvaluatingAsync, kEvaluated, kEvaluatedError>>) {
++        return true;
++      },
+       [&](Handle<InState<Module, kUnlinked>> unlinked) {
+         Handle<InState<Module, kPreLinking>> pre_linking =
+             TransitionStatus<kPreLinking>(unlinked);
+@@ -291,8 +293,10 @@ bool Module::FinishInstantiate(
+   if (max_depth) *max_depth = std::max(*max_depth, depth);
+   return MatchState(
+       module,
+-      [](DirectHandle<InState<Module, kLinking, kLinked, kEvaluatingAsync,
+-                              kEvaluated, kEvaluatedError>>) { return true; },
++      [](DirectHandle<InState<Module, kLinking, kLinked, kEvaluating,
++                              kEvaluatingAsync, kEvaluated, kEvaluatedError>>) {
++        return true;
++      },
+       [&](Handle<InState<Module, kPreLinking>> pre_linking) {
+         STACK_CHECK(isolate, false);
+         if (Handle<InState<SourceTextModule, kPreLinking>> stm;
+diff --git i/src/objects/source-text-module.cc w/src/objects/source-text-module.cc
+index 0789144c..08eb652d 100644
+--- i/src/objects/source-text-module.cc
++++ w/src/objects/source-text-module.cc
+@@ -209,8 +209,8 @@ void SourceTextModule::StoreVariable(DirectHandle<SourceTextModule> module,
+ 
+ MaybeHandle<Cell> SourceTextModule::ResolveExport(
+     Isolate* isolate,
+-    Handle<InState<kPreLinking, kLinking, kLinked, kEvaluatingAsync, kEvaluated,
+-                   kEvaluatedError>>
++    Handle<InState<kPreLinking, kLinking, kLinked, kEvaluating,
++                   kEvaluatingAsync, kEvaluated, kEvaluatedError>>
+         module,
+     DirectHandle<String> module_specifier, Handle<String> export_name,
+     MessageLocation loc, bool must_resolve, Module::ResolveSet* resolve_set) {
+@@ -283,8 +283,8 @@ MaybeHandle<Cell> SourceTextModule::ResolveExport(
+ 
+ MaybeHandle<Cell> SourceTextModule::ResolveImport(
+     Isolate* isolate,
+-    DirectHandle<InState<kPreLinking, kLinking, kLinked, kEvaluatingAsync,
+-                         kEvaluated, kEvaluatedError>>
++    DirectHandle<InState<kPreLinking, kLinking, kLinked, kEvaluating,
++                         kEvaluatingAsync, kEvaluated, kEvaluatedError>>
+         module,
+     MaybeHandle<String> maybe_name, int module_request_index,
+     MessageLocation loc, bool must_resolve, Module::ResolveSet* resolve_set) {
+@@ -338,8 +338,8 @@ MaybeHandle<Cell> SourceTextModule::ResolveImport(
+ 
+ MaybeHandle<Cell> SourceTextModule::ResolveExportUsingStarExports(
+     Isolate* isolate,
+-    DirectHandle<InState<kPreLinking, kLinking, kLinked, kEvaluatingAsync,
+-                         kEvaluated, kEvaluatedError>>
++    DirectHandle<InState<kPreLinking, kLinking, kLinked, kEvaluating,
++                         kEvaluatingAsync, kEvaluated, kEvaluatedError>>
+         module,
+     DirectHandle<String> module_specifier, Handle<String> export_name,
+     MessageLocation loc, bool must_resolve, Module::ResolveSet* resolve_set) {
+@@ -739,8 +739,9 @@ bool SourceTextModule::FinishInstantiate(
+           // SourceTextModule.
+           module->UpdateDfsAncestorIndex(Cast<InState<kLinking>>(m));
+         },
+-        [](DirectHandle<Module::InState<Module, kLinked, kEvaluatingAsync,
+-                                        kEvaluated, kEvaluatedError>>) {});
++        [](DirectHandle<
++            Module::InState<Module, kLinked, kEvaluating, kEvaluatingAsync,
++                            kEvaluated, kEvaluatedError>>) {});
+   }
+ 
+   Handle<Script> script(module->GetScript(), isolate);
+diff --git i/src/objects/source-text-module.h w/src/objects/source-text-module.h
+index 0624b340..8e2c4e66 100644
+--- i/src/objects/source-text-module.h
++++ w/src/objects/source-text-module.h
+@@ -232,23 +232,23 @@ V8_OBJECT class SourceTextModule : public Module {
+ 
+   static V8_WARN_UNUSED_RESULT MaybeHandle<Cell> ResolveExport(
+       Isolate* isolate,
+-      Handle<InState<kPreLinking, kLinking, kLinked, kEvaluatingAsync,
+-                     kEvaluated, kEvaluatedError>>
++      Handle<InState<kPreLinking, kLinking, kLinked, kEvaluating,
++                     kEvaluatingAsync, kEvaluated, kEvaluatedError>>
+           module,
+       DirectHandle<String> module_specifier, Handle<String> export_name,
+       MessageLocation loc, bool must_resolve, ResolveSet* resolve_set);
+   static V8_WARN_UNUSED_RESULT MaybeHandle<Cell> ResolveImport(
+       Isolate* isolate,
+-      DirectHandle<InState<kPreLinking, kLinking, kLinked, kEvaluatingAsync,
+-                           kEvaluated, kEvaluatedError>>
++      DirectHandle<InState<kPreLinking, kLinking, kLinked, kEvaluating,
++                           kEvaluatingAsync, kEvaluated, kEvaluatedError>>
+           module,
+       MaybeHandle<String> name, int module_request_index, MessageLocation loc,
+       bool must_resolve, ResolveSet* resolve_set);
+ 
+   static V8_WARN_UNUSED_RESULT MaybeHandle<Cell> ResolveExportUsingStarExports(
+       Isolate* isolate,
+-      DirectHandle<InState<kPreLinking, kLinking, kLinked, kEvaluatingAsync,
+-                           kEvaluated, kEvaluatedError>>
++      DirectHandle<InState<kPreLinking, kLinking, kLinked, kEvaluating,
++                           kEvaluatingAsync, kEvaluated, kEvaluatedError>>
+           module,
+       DirectHandle<String> module_specifier, Handle<String> export_name,
+       MessageLocation loc, bool must_resolve, ResolveSet* resolve_set);
+diff --git i/src/objects/synthetic-module.cc w/src/objects/synthetic-module.cc
+index c4917ab8..8b9d5093 100644
+--- i/src/objects/synthetic-module.cc
++++ w/src/objects/synthetic-module.cc
+@@ -54,8 +54,8 @@ void SyntheticModule::SetExportStrict(Isolate* isolate,
+ // https://heycam.github.io/webidl/#smr-resolveexport
+ MaybeHandle<Cell> SyntheticModule::ResolveExport(
+     Isolate* isolate,
+-    DirectHandle<InState<kPreLinking, kLinking, kLinked, kEvaluatingAsync,
+-                         kEvaluated, kEvaluatedError>>
++    DirectHandle<InState<kPreLinking, kLinking, kLinked, kEvaluating,
++                         kEvaluatingAsync, kEvaluated, kEvaluatedError>>
+         module,
+     DirectHandle<String> module_specifier, DirectHandle<String> export_name,
+     MessageLocation loc, bool must_resolve) {
+diff --git i/src/objects/synthetic-module.h w/src/objects/synthetic-module.h
+index 1ac399d4..e725a058 100644
+--- i/src/objects/synthetic-module.h
++++ w/src/objects/synthetic-module.h
+@@ -64,8 +64,8 @@ V8_OBJECT class SyntheticModule : public Module {
+ 
+   static V8_WARN_UNUSED_RESULT MaybeHandle<Cell> ResolveExport(
+       Isolate* isolate,
+-      DirectHandle<InState<kPreLinking, kLinking, kLinked, kEvaluatingAsync,
+-                           kEvaluated, kEvaluatedError>>
++      DirectHandle<InState<kPreLinking, kLinking, kLinked, kEvaluating,
++                           kEvaluatingAsync, kEvaluated, kEvaluatedError>>
+           module,
+       DirectHandle<String> module_specifier, DirectHandle<String> export_name,
+       MessageLocation loc, bool must_resolve);
 diff --git i/src/profiler/cpu-profiler.cc w/src/profiler/cpu-profiler.cc
 index 953a91dc..ee05f96f 100644
 --- i/src/profiler/cpu-profiler.cc
