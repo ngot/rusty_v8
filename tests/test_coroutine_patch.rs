@@ -117,6 +117,17 @@ fn typed_arrays_up_to_64_bytes_live_on_the_heap() {
   assert_eq!(v8::TYPED_ARRAY_MAX_SIZE_IN_HEAP, 64);
 }
 
+/// V8 initializes once per process; the tests that run JavaScript share it.
+fn init() {
+  static INIT: std::sync::Once = std::sync::Once::new();
+  INIT.call_once(|| {
+    v8::V8::initialize_platform(
+      v8::new_default_platform(0, false).make_shared(),
+    );
+    v8::V8::initialize();
+  });
+}
+
 thread_local! {
   /// The module whose body is running in the test below.
   static EVALUATING: std::cell::RefCell<Option<v8::Global<v8::Module>>> =
@@ -193,8 +204,7 @@ fn link_importers(
 /// The same state on one stack: the body links the importers itself.
 #[test]
 fn modules_link_against_a_dependency_that_is_evaluating() {
-  v8::V8::initialize_platform(v8::new_default_platform(0, false).make_shared());
-  v8::V8::initialize();
+  init();
   let isolate = &mut v8::Isolate::new(Default::default());
   v8::scope!(let scope, isolate);
   let context = v8::Context::new(scope, Default::default());
@@ -217,4 +227,26 @@ fn modules_link_against_a_dependency_that_is_evaluating() {
     .unwrap();
   assert!(seen.is_true());
   EVALUATING.with(|slot| slot.borrow_mut().take());
+}
+
+/// The job an async generator's `yield` queues carries the owner of the code
+/// that resumed the generator, as the job of an `await` does.
+#[test]
+fn a_yield_keeps_the_owner() {
+  init();
+  let isolate = &mut v8::Isolate::new(Default::default());
+  isolate.set_microtasks_policy(v8::MicrotasksPolicy::Explicit);
+  // SAFETY: `UnsafeRawIsolatePtr` is `repr(transparent)` over the pointer.
+  let raw: *mut c_void =
+    unsafe { std::mem::transmute(isolate.as_raw_isolate_ptr()) };
+  v8::scope!(let scope, isolate);
+  let context = v8::Context::new(scope, Default::default());
+  let scope = &mut v8::ContextScope::new(scope, context);
+  let source = "(async function* () { yield 1; })().next()";
+  let source = v8::String::new(scope, source).unwrap();
+  let script = v8::Script::compile(scope, source, None).unwrap();
+  unsafe { v8_coroutine_microtask_owner(raw, 7) };
+  script.run(scope).unwrap();
+  unsafe { v8_coroutine_microtask_owner(raw, 0) };
+  assert_eq!(unsafe { v8_coroutine_microtask_peek(raw) }, 7);
 }
