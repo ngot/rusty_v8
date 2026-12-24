@@ -1,7 +1,7 @@
-diff --git i/include/v8-profiler.h w/include/v8-profiler.h
+diff --git a/include/v8-profiler.h b/include/v8-profiler.h
 index ee77b9b6..a8447677 100644
---- i/include/v8-profiler.h
-+++ w/include/v8-profiler.h
+--- a/include/v8-profiler.h
++++ b/include/v8-profiler.h
 @@ -1366,6 +1366,13 @@ class V8_EXPORT HeapProfiler {
    void RemoveBuildEmbedderGraphCallback(BuildEmbedderGraphCallback callback,
                                          void* data);
@@ -16,10 +16,10 @@ index ee77b9b6..a8447677 100644
    void SetGetDetachednessCallback(GetDetachednessCallback callback, void* data);
  
    /**
-diff --git i/src/api/api.cc w/src/api/api.cc
+diff --git a/src/api/api.cc b/src/api/api.cc
 index 5e9bbb96..baa5dcf1 100644
---- i/src/api/api.cc
-+++ w/src/api/api.cc
+--- a/src/api/api.cc
++++ b/src/api/api.cc
 @@ -26,6 +26,7 @@
  #include "include/v8-function.h"
  #include "include/v8-json.h"
@@ -388,12 +388,12 @@ index 5e9bbb96..baa5dcf1 100644
 +}
 +
 +}  // extern "C"
-diff --git i/src/base/coroutine-local.h w/src/base/coroutine-local.h
+diff --git a/src/base/coroutine-local.h b/src/base/coroutine-local.h
 new file mode 100644
-index 00000000..686584e4
+index 00000000..5eaa5ad4
 --- /dev/null
-+++ w/src/base/coroutine-local.h
-@@ -0,0 +1,145 @@
++++ b/src/base/coroutine-local.h
+@@ -0,0 +1,152 @@
 +// Copyright 2026 the v8-coroutine authors. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -420,7 +420,7 @@ index 00000000..686584e4
 +#include "src/base/base-export.h"
 +
 +// Bumped whenever the table layout or the exported functions change.
-+#define V8_COROUTINE_PATCH_VERSION 28
++#define V8_COROUTINE_PATCH_VERSION 27
 +
 +namespace v8_coroutine {
 +
@@ -536,13 +536,20 @@ index 00000000..686584e4
 +// Sets the continuation preserved embedder data that new jobs capture: the Smi
 +// `owner`, or undefined for 0. Values must fit in 31 bits.
 +void v8_coroutine_microtask_owner(void* isolate, intptr_t owner);
++// Lets the job that `queue` holds be followed, in the same checkpoint, by up to
++// `max` further default-queue jobs of turn `turn` with the same continuation
++// preserved embedder data. The batch ends at `v8_coroutine_microtask_stop` and,
++// when `promise` (a `Local<Promise>`'s pointer) is not null, once it settled.
++void v8_coroutine_microtask_batch(void* isolate, void* queue, uint32_t turn,
++                                  intptr_t max, void* promise);
++void v8_coroutine_microtask_stop(void* isolate);
 +}
 +
 +#endif  // V8_BASE_COROUTINE_LOCAL_H_
-diff --git i/src/base/platform/platform-win32.cc w/src/base/platform/platform-win32.cc
+diff --git a/src/base/platform/platform-win32.cc b/src/base/platform/platform-win32.cc
 index 47c60a41..c8abefe2 100644
---- i/src/base/platform/platform-win32.cc
-+++ w/src/base/platform/platform-win32.cc
+--- a/src/base/platform/platform-win32.cc
++++ b/src/base/platform/platform-win32.cc
 @@ -952,6 +952,24 @@ void* AllocateInternal(void* hint, size_t size, size_t alignment,
    // Otherwise, free it and try a larger allocation.
    CHECK(VirtualFree(base, 0, MEM_RELEASE));
@@ -568,10 +575,10 @@ index 47c60a41..c8abefe2 100644
    // Clear the hint. It's unlikely we can allocate at this address.
    hint = nullptr;
  
-diff --git i/src/base/platform/platform.cc w/src/base/platform/platform.cc
+diff --git a/src/base/platform/platform.cc b/src/base/platform/platform.cc
 index 178470d8..86ea71dc 100644
---- i/src/base/platform/platform.cc
-+++ w/src/base/platform/platform.cc
+--- a/src/base/platform/platform.cc
++++ b/src/base/platform/platform.cc
 @@ -4,20 +4,60 @@
  
  #include "src/base/platform/platform.h"
@@ -682,10 +689,10 @@ index 178470d8..86ea71dc 100644
      CHECK(!(top <= tls && tls < start));
    }
  }
-diff --git i/src/builtins/builtins-async-generator-gen.cc w/src/builtins/builtins-async-generator-gen.cc
+diff --git a/src/builtins/builtins-async-generator-gen.cc b/src/builtins/builtins-async-generator-gen.cc
 index b8b0529d..29848d59 100644
---- i/src/builtins/builtins-async-generator-gen.cc
-+++ w/src/builtins/builtins-async-generator-gen.cc
+--- a/src/builtins/builtins-async-generator-gen.cc
++++ b/src/builtins/builtins-async-generator-gen.cc
 @@ -614,9 +614,9 @@ TF_BUILTIN(AsyncGeneratorYieldWithAwait, AsyncGeneratorBuiltinsAssembler) {
      TNode<HeapObject> task = Allocate(sizeof(AsyncResumeTask));
      StoreMapNoWriteBarrier(task, RootIndex::kAsyncResumeTaskMap);
@@ -698,10 +705,10 @@ index b8b0529d..29848d59 100644
  #endif
      using Traits = ObjectTraits<AsyncResumeTask>;
      StoreObjectFieldNoWriteBarrier(task, Traits::kGeneratorOffset, generator);
-diff --git i/src/builtins/builtins-microtask-queue-gen.cc w/src/builtins/builtins-microtask-queue-gen.cc
-index 725786e0..9213275f 100644
---- i/src/builtins/builtins-microtask-queue-gen.cc
-+++ w/src/builtins/builtins-microtask-queue-gen.cc
+diff --git a/src/builtins/builtins-microtask-queue-gen.cc b/src/builtins/builtins-microtask-queue-gen.cc
+index 725786e0..fd96be7f 100644
+--- a/src/builtins/builtins-microtask-queue-gen.cc
++++ b/src/builtins/builtins-microtask-queue-gen.cc
 @@ -764,9 +764,16 @@ TF_BUILTIN(EnqueueMicrotask, MicrotaskQueueBuiltinsAssembler) {
  
    // |microtask_queue| has an unused slot to store |microtask|.
@@ -721,10 +728,45 @@ index 725786e0..9213275f 100644
      StoreNoWriteBarrier(MachineType::PointerRepresentation(), microtask_queue,
                          IntPtrConstant(MicrotaskQueue::kSizeOffset),
                          IntPtrAdd(size, IntPtrConstant(1)));
-diff --git i/src/codegen/compilation-cache.cc w/src/codegen/compilation-cache.cc
+@@ -851,7 +858,8 @@ TF_BUILTIN(RunMicrotasks, MicrotaskQueueBuiltinsAssembler) {
+   TNode<IntPtrT> size = GetMicrotaskQueueSize(microtask_queue);
+ 
+   // Exit if the queue is empty.
+-  GotoIf(WordEqual(size, IntPtrConstant(0)), &done);
++  Label empty(this, Label::kDeferred);
++  GotoIf(WordEqual(size, IntPtrConstant(0)), &empty);
+ 
+   TNode<RawPtrT> ring_buffer = GetMicrotaskRingBuffer(microtask_queue);
+   TNode<IntPtrT> capacity = GetMicrotaskQueueCapacity(microtask_queue);
+@@ -876,6 +884,24 @@ TF_BUILTIN(RunMicrotasks, MicrotaskQueueBuiltinsAssembler) {
+   IncrementFinishedMicrotaskCount(microtask_queue);
+   Goto(&loop);
+ 
++  // v8-coroutine: a batch continues with the default queue's next job.
++  BIND(&empty);
++  {
++    TNode<IntPtrT> left = Load<IntPtrT>(
++        microtask_queue, IntPtrConstant(MicrotaskQueue::kBatchLeftOffset));
++    GotoIf(WordEqual(left, IntPtrConstant(0)), &done);
++    TNode<ExternalReference> refill =
++        ExternalConstant(ExternalReference::refill_microtask_batch_function());
++    TNode<IntPtrT> address = UncheckedCast<IntPtrT>(CallCFunction(
++        refill, MachineType::IntPtr(),
++        std::make_pair(MachineType::Pointer(), microtask_queue)));
++    GotoIf(WordEqual(address, IntPtrConstant(0)), &done);
++    RunSingleMicrotask(current_context, baseline_entered_context_count,
++                       CAST(BitcastWordToTagged(address)));
++    IncrementFinishedMicrotaskCount(microtask_queue);
++    Goto(&loop);
++  }
++
+   BIND(&done);
+   {
+     // Reset the "current microtask" on the isolate.
+diff --git a/src/codegen/compilation-cache.cc b/src/codegen/compilation-cache.cc
 index d4a23d14..8e57ec4c 100644
---- i/src/codegen/compilation-cache.cc
-+++ w/src/codegen/compilation-cache.cc
+--- a/src/codegen/compilation-cache.cc
++++ b/src/codegen/compilation-cache.cc
 @@ -95,13 +95,29 @@ void CompilationCacheEval::Age() {
      Tagged<Object> key;
      if (!table->ToKey(entry, &key)) continue;
@@ -780,10 +822,10 @@ index d4a23d14..8e57ec4c 100644
                                               function_info, isolate());
  }
  
-diff --git i/src/codegen/compiler.cc w/src/codegen/compiler.cc
+diff --git a/src/codegen/compiler.cc b/src/codegen/compiler.cc
 index 751a25d3..1a8655e3 100644
---- i/src/codegen/compiler.cc
-+++ w/src/codegen/compiler.cc
+--- a/src/codegen/compiler.cc
++++ b/src/codegen/compiler.cc
 @@ -733,7 +733,9 @@ void EnsureInfosArrayOnScript(DirectHandle<Script> script,
    script->set_infos(*infos);
  }
@@ -825,10 +867,36 @@ index 751a25d3..1a8655e3 100644
  
      auto finalization_status = FinalizeSingleUnoptimizedCompilationJob(
          job.get(), shared_info, isolate,
-diff --git i/src/common/assert-scope.cc w/src/common/assert-scope.cc
+diff --git a/src/codegen/external-reference.cc b/src/codegen/external-reference.cc
+index 6afe0654..d5fc1c3a 100644
+--- a/src/codegen/external-reference.cc
++++ b/src/codegen/external-reference.cc
+@@ -487,6 +487,9 @@ FUNCTION_REFERENCE(debug_get_coverage_info_function, DebugGetCoverageInfo)
+ FUNCTION_REFERENCE(delete_handle_scope_extensions,
+                    HandleScope::DeleteExtensions)
+ 
++FUNCTION_REFERENCE(refill_microtask_batch_function,
++                   MicrotaskQueue::RefillBatch)
++
+ FUNCTION_REFERENCE(ephemeron_key_write_barrier_function,
+                    WriteBarrier::EphemeronKeyWriteBarrierFromCode)
+ 
+diff --git a/src/codegen/external-reference.h b/src/codegen/external-reference.h
+index 6c47d7b7..b307e31f 100644
+--- a/src/codegen/external-reference.h
++++ b/src/codegen/external-reference.h
+@@ -118,6 +118,7 @@ enum class IsolateFieldId : uint8_t;
+   V(debug_break_at_entry_function, "DebugBreakAtEntry")                        \
+   V(debug_get_coverage_info_function, "DebugGetCoverageInfo")                  \
+   V(delete_handle_scope_extensions, "HandleScope::DeleteExtensions")           \
++  V(refill_microtask_batch_function, "MicrotaskQueue::RefillBatch")            \
+   V(ephemeron_key_write_barrier_function,                                      \
+     "Heap::EphemeronKeyWriteBarrierFromCode")                                  \
+   V(get_date_field_function, "JSDate::GetField")                               \
+diff --git a/src/common/assert-scope.cc b/src/common/assert-scope.cc
 index 4c65c1a9..69f0cebd 100644
---- i/src/common/assert-scope.cc
-+++ w/src/common/assert-scope.cc
+--- a/src/common/assert-scope.cc
++++ b/src/common/assert-scope.cc
 @@ -4,6 +4,7 @@
  
  #include "src/common/assert-scope.h"
@@ -857,10 +925,10 @@ index 4c65c1a9..69f0cebd 100644
  }
  
  #define PER_ISOLATE_ASSERT_SCOPE_DEFINITION(ScopeType, field, enable)      \
-diff --git i/src/debug/debug.cc w/src/debug/debug.cc
+diff --git a/src/debug/debug.cc b/src/debug/debug.cc
 index a84c6ec0..99952bdd 100644
---- i/src/debug/debug.cc
-+++ w/src/debug/debug.cc
+--- a/src/debug/debug.cc
++++ b/src/debug/debug.cc
 @@ -512,18 +512,21 @@ void Debug::ThreadInit() {
    thread_local_.ignore_step_into_function_ = Smi::zero();
    thread_local_.target_frame_count_ = -1;
@@ -949,10 +1017,10 @@ index a84c6ec0..99952bdd 100644
  }
  
  void Debug::HandleDebugBreak(IgnoreBreakMode ignore_break_mode,
-diff --git i/src/debug/debug.h w/src/debug/debug.h
+diff --git a/src/debug/debug.h b/src/debug/debug.h
 index cf2b8fc0..360b2818 100644
---- i/src/debug/debug.h
-+++ w/src/debug/debug.h
+--- a/src/debug/debug.h
++++ b/src/debug/debug.h
 @@ -465,7 +465,7 @@ class V8_EXPORT_PRIVATE Debug {
  
    StepAction last_step_action() { return thread_local_.last_step_action_; }
@@ -992,10 +1060,10 @@ index cf2b8fc0..360b2818 100644
      // Non-empty when we break via stack check (BreakReason::kScheduled or
      // BreakReason::kOOM). We don't stay paused there but instead "step in" to
      // the function similar to what "BreakOnNextFunctionCall" does.
-diff --git i/src/execution/isolate.cc w/src/execution/isolate.cc
+diff --git a/src/execution/isolate.cc b/src/execution/isolate.cc
 index 61e238ea..779bb6dc 100644
---- i/src/execution/isolate.cc
-+++ w/src/execution/isolate.cc
+--- a/src/execution/isolate.cc
++++ b/src/execution/isolate.cc
 @@ -590,9 +590,10 @@ size_t Isolate::HashIsolateForEmbeddedBlob() {
    return hash;
  }
@@ -1033,10 +1101,10 @@ index 61e238ea..779bb6dc 100644
  }
  
  void Isolate::RegisterTryCatchHandler(v8::TryCatch* that) {
-diff --git i/src/execution/isolate.h w/src/execution/isolate.h
+diff --git a/src/execution/isolate.h b/src/execution/isolate.h
 index c1917812..bcddb3c9 100644
---- i/src/execution/isolate.h
-+++ w/src/execution/isolate.h
+--- a/src/execution/isolate.h
++++ b/src/execution/isolate.h
 @@ -23,6 +23,7 @@
  #include "include/v8-isolate.h"
  #include "include/v8-metrics.h"
@@ -1066,11 +1134,11 @@ index c1917812..bcddb3c9 100644
  
  #undef FIELD_ACCESSOR
  #undef THREAD_LOCAL_TOP_ACCESSOR
-diff --git i/src/execution/microtask-queue.cc w/src/execution/microtask-queue.cc
-index 10bbafe7..62a9ad30 100644
---- i/src/execution/microtask-queue.cc
-+++ w/src/execution/microtask-queue.cc
-@@ -12,6 +12,7 @@
+diff --git a/src/execution/microtask-queue.cc b/src/execution/microtask-queue.cc
+index 10bbafe7..f941b711 100644
+--- a/src/execution/microtask-queue.cc
++++ b/src/execution/microtask-queue.cc
+@@ -12,11 +12,13 @@
  #include "include/cppgc/visitor.h"
  #include "include/v8-cppgc.h"
  #include "src/api/api-inl.h"
@@ -1078,7 +1146,13 @@ index 10bbafe7..62a9ad30 100644
  #include "src/base/logging.h"
  #include "src/execution/isolate-inl.h"
  #include "src/handles/handle-scope-implementer-inl.h"
-@@ -34,6 +35,11 @@ const size_t MicrotaskQueue::kStartOffset = OFFSET_OF(MicrotaskQueue, start_);
+ #include "src/handles/handles-inl.h"
+ #include "src/heap/heap-inl.h"
++#include "src/objects/js-promise-inl.h"
+ #include "src/objects/microtask-inl.h"
+ #include "src/objects/visitors.h"
+ #include "src/roots/roots-inl.h"
+@@ -34,6 +36,13 @@ const size_t MicrotaskQueue::kStartOffset = OFFSET_OF(MicrotaskQueue, start_);
  const size_t MicrotaskQueue::kFinishedMicrotaskCountOffset =
      OFFSET_OF(MicrotaskQueue, finished_microtask_count_);
  
@@ -1086,11 +1160,13 @@ index 10bbafe7..62a9ad30 100644
 +    OFFSET_OF(MicrotaskQueue, turn_ring_);
 +const size_t MicrotaskQueue::kCurrentTurnOffset =
 +    OFFSET_OF(MicrotaskQueue, current_turn_);
++const size_t MicrotaskQueue::kBatchLeftOffset =
++    OFFSET_OF(MicrotaskQueue, batch_left_);
 +
  const intptr_t MicrotaskQueue::kMinimumCapacity = 8;
  
  // static
-@@ -66,6 +72,7 @@ MicrotaskQueue::MicrotaskQueue() = default;
+@@ -66,6 +75,7 @@ MicrotaskQueue::MicrotaskQueue() = default;
  
  MicrotaskQueue::~MicrotaskQueue() {
    delete[] ring_buffer_;
@@ -1098,7 +1174,7 @@ index 10bbafe7..62a9ad30 100644
  }
  
  void MicrotaskQueue::Trace(cppgc::Visitor* visitor) const {
-@@ -126,6 +133,8 @@ void MicrotaskQueue::EnqueueMicrotask(Tagged<Microtask> microtask) {
+@@ -126,6 +136,8 @@ void MicrotaskQueue::EnqueueMicrotask(Tagged<Microtask> microtask) {
  
    DCHECK_LT(size_, capacity_);
    ring_buffer_[(start_ + size_) % capacity_] = microtask.ptr();
@@ -1107,7 +1183,7 @@ index 10bbafe7..62a9ad30 100644
    ++size_;
  }
  
-@@ -234,6 +243,8 @@ int MicrotaskQueue::RunMicrotasks(Isolate* isolate) {
+@@ -234,6 +246,8 @@ int MicrotaskQueue::RunMicrotasks(Isolate* isolate) {
      DCHECK(maybe_result.is_null());
      delete[] ring_buffer_;
      ring_buffer_ = nullptr;
@@ -1116,7 +1192,20 @@ index 10bbafe7..62a9ad30 100644
      capacity_ = 0;
      size_ = 0;
      start_ = 0;
-@@ -278,6 +289,8 @@ void MicrotaskQueue::IterateMicrotasks(RootVisitor* visitor) {
+@@ -249,6 +263,12 @@ int MicrotaskQueue::RunMicrotasks(Isolate* isolate) {
+ }
+ 
+ void MicrotaskQueue::IterateMicrotasks(RootVisitor* visitor) {
++  if (batch_left_ != 0) {
++    visitor->VisitRootPointer(Root::kMicroTasks, nullptr,
++                              FullObjectSlot(&batch_data_));
++    visitor->VisitRootPointer(Root::kMicroTasks, nullptr,
++                              FullObjectSlot(&batch_promise_));
++  }
+   if (size_) {
+     // Iterate pending Microtasks as root objects to avoid the write barrier for
+     // all single Microtask. If this hurts the GC performance, use a FixedArray.
+@@ -278,6 +298,8 @@ void MicrotaskQueue::IterateMicrotasks(RootVisitor* visitor) {
  void MicrotaskQueue::ClearMicrotasks() {
    delete[] ring_buffer_;
    ring_buffer_ = nullptr;
@@ -1125,7 +1214,7 @@ index 10bbafe7..62a9ad30 100644
    capacity_ = 0;
    size_ = 0;
    start_ = 0;
-@@ -359,15 +372,136 @@ Tagged<Microtask> MicrotaskQueue::get(intptr_t index) const {
+@@ -359,15 +381,198 @@ Tagged<Microtask> MicrotaskQueue::get(intptr_t index) const {
  void MicrotaskQueue::ResizeBuffer(intptr_t new_capacity) {
    DCHECK_LE(size_, new_capacity);
    Address* new_ring_buffer = new Address[new_capacity];
@@ -1172,6 +1261,42 @@ index 10bbafe7..62a9ad30 100644
 +
 +}  // namespace
 +
++namespace v8 {
++namespace internal {
++
++// Called by the RunMicrotasks builtin when a queue runs empty: no allocation.
++Address MicrotaskQueue::RefillBatch(MicrotaskQueue* queue) {
++  Isolate* isolate = Isolate::Current();
++  MicrotaskQueue* from = isolate->default_microtask_queue();
++  intptr_t left = queue->batch_left_;
++  queue->batch_left_ = 0;
++  if (left <= 0 || from->size() == 0 || from->epoch_ != queue->batch_epoch_ ||
++      from->turn_at(0) != queue->batch_turn_ ||
++      isolate->is_execution_terminating()) {
++    return 0;
++  }
++#ifdef V8_ENABLE_CONTINUATION_PRESERVED_EMBEDDER_DATA
++  Tagged<Microtask> job = from->get(0);
++  if (job->continuation_preserved_embedder_data().ptr() != queue->batch_data_) {
++    return 0;
++  }
++  Tagged<Object> promise(queue->batch_promise_);
++  if (!IsSmi(promise) &&
++      Cast<JSPromise>(promise)->status() != v8::Promise::kPending) {
++    return 0;
++  }
++  from->start_ = (from->start_ + 1) % from->capacity_;
++  --from->size_;
++  queue->batch_left_ = left - 1;
++  return job.ptr();
++#else
++  return 0;
++#endif
++}
++
++}  // namespace internal
++}  // namespace v8
++
 +size_t v8_coroutine_microtask_count(void* v8_isolate) {
 +  auto* isolate = reinterpret_cast<v8::internal::Isolate*>(v8_isolate);
 +  return static_cast<size_t>(isolate->default_microtask_queue()->size());
@@ -1213,6 +1338,7 @@ index 10bbafe7..62a9ad30 100644
 +      (from->start() + 1) % from->capacity();
 +  QueueField(from, MicrotaskQueue::kSizeOffset) = from->size() - 1;
 +  target->EnqueueMicrotask(job);
++  target->batch_left_ = 0;
 +  *owner = 0;
 +#ifdef V8_ENABLE_CONTINUATION_PRESERVED_EMBEDDER_DATA
 +  v8::internal::Tagged<v8::internal::Object> data =
@@ -1221,6 +1347,31 @@ index 10bbafe7..62a9ad30 100644
 +  if (v8::internal::IsJSObject(data)) return 2;
 +#endif
 +  return 1;
++}
++
++void v8_coroutine_microtask_batch(void* v8_isolate, void* queue, uint32_t turn,
++                                  intptr_t max, void* promise) {
++#ifdef V8_ENABLE_CONTINUATION_PRESERVED_EMBEDDER_DATA
++  using v8::internal::MicrotaskQueue;
++  auto* isolate = reinterpret_cast<v8::internal::Isolate*>(v8_isolate);
++  auto* target = static_cast<MicrotaskQueue*>(
++      static_cast<v8::MicrotaskQueue*>(queue));
++  if (target->size() != 1 || max <= 0) return;
++  target->batch_data_ =
++      target->get(0)->continuation_preserved_embedder_data().ptr();
++  // `promise` is what a `Local<Promise>` points at, or null.
++  target->batch_promise_ =
++      promise == nullptr ? v8::internal::Smi::zero().ptr()
++                         : *reinterpret_cast<v8::internal::Address*>(promise);
++  target->batch_turn_ = turn;
++  target->batch_epoch_ = isolate->default_microtask_queue()->epoch_;
++  target->batch_left_ = max;
++#endif
++}
++
++void v8_coroutine_microtask_stop(void* v8_isolate) {
++  auto* isolate = reinterpret_cast<v8::internal::Isolate*>(v8_isolate);
++  ++isolate->default_microtask_queue()->epoch_;
 +}
 +
 +void* v8_coroutine_microtask_data(void* v8_isolate, void* queue) {
@@ -1262,20 +1413,21 @@ index 10bbafe7..62a9ad30 100644
 +  isolate->isolate_data()->set_continuation_preserved_embedder_data(data);
 +#endif
 +}
-diff --git i/src/execution/microtask-queue.h w/src/execution/microtask-queue.h
-index 43d995c0..cb15747f 100644
---- i/src/execution/microtask-queue.h
-+++ w/src/execution/microtask-queue.h
-@@ -127,6 +127,8 @@ class V8_EXPORT_PRIVATE MicrotaskQueue final : public v8::MicrotaskQueue {
+diff --git a/src/execution/microtask-queue.h b/src/execution/microtask-queue.h
+index 43d995c0..9039ebc5 100644
+--- a/src/execution/microtask-queue.h
++++ b/src/execution/microtask-queue.h
+@@ -127,6 +127,9 @@ class V8_EXPORT_PRIVATE MicrotaskQueue final : public v8::MicrotaskQueue {
    static const size_t kSizeOffset;
    static const size_t kStartOffset;
    static const size_t kFinishedMicrotaskCountOffset;
 +  static const size_t kTurnRingOffset;
 +  static const size_t kCurrentTurnOffset;
++  static const size_t kBatchLeftOffset;
  
    static const intptr_t kMinimumCapacity;
  
-@@ -145,6 +147,21 @@ class V8_EXPORT_PRIVATE MicrotaskQueue final : public v8::MicrotaskQueue {
+@@ -145,6 +148,34 @@ class V8_EXPORT_PRIVATE MicrotaskQueue final : public v8::MicrotaskQueue {
    intptr_t start_ = 0;
    Address* ring_buffer_ = nullptr;
  
@@ -1292,15 +1444,28 @@ index 43d995c0..cb15747f 100644
 +  void set_current_turn(uint32_t turn) { current_turn_ = turn; }
 +  uint32_t current_turn() const { return static_cast<uint32_t>(current_turn_); }
 +
++  // v8-coroutine: a queue holding one taken job may continue with the default
++  // queue's next jobs while they belong to the same continuation (see
++  // v8_coroutine_microtask_batch). Returns the next job's address, or 0.
++  static Address RefillBatch(MicrotaskQueue* queue);
++
++  intptr_t batch_left_ = 0;
++  Address batch_data_ = 0;
++  Address batch_promise_ = 0;
++  uint32_t batch_turn_ = 0;
++  uint64_t batch_epoch_ = 0;
++  // On the default queue: bumped to end every batch.
++  uint64_t epoch_ = 0;
++
 + private:
 +
    // The number of finished microtask.
    intptr_t finished_microtask_count_ = 0;
  
-diff --git i/src/execution/stack-guard.cc w/src/execution/stack-guard.cc
+diff --git a/src/execution/stack-guard.cc b/src/execution/stack-guard.cc
 index cf5d7f5f..3192d0d5 100644
---- i/src/execution/stack-guard.cc
-+++ w/src/execution/stack-guard.cc
+--- a/src/execution/stack-guard.cc
++++ b/src/execution/stack-guard.cc
 @@ -225,16 +225,32 @@ int StackGuard::FetchAndClearInterrupts(InterruptLevel level) {
    return result;
  }
@@ -1364,10 +1529,10 @@ index cf5d7f5f..3192d0d5 100644
  }
  
  // --- C a l l s   t o   n a t i v e s ---
-diff --git i/src/execution/thread-id.cc w/src/execution/thread-id.cc
+diff --git a/src/execution/thread-id.cc b/src/execution/thread-id.cc
 index ec4e95ad..e58f85e3 100644
---- i/src/execution/thread-id.cc
-+++ w/src/execution/thread-id.cc
+--- a/src/execution/thread-id.cc
++++ b/src/execution/thread-id.cc
 @@ -4,6 +4,7 @@
  
  #include "src/execution/thread-id.h"
@@ -1385,10 +1550,10 @@ index ec4e95ad..e58f85e3 100644
  
  std::atomic<int> next_thread_id{1};
  
-diff --git i/src/execution/v8threads.cc w/src/execution/v8threads.cc
+diff --git a/src/execution/v8threads.cc b/src/execution/v8threads.cc
 index bee14b71..863b5df2 100644
---- i/src/execution/v8threads.cc
-+++ w/src/execution/v8threads.cc
+--- a/src/execution/v8threads.cc
++++ b/src/execution/v8threads.cc
 @@ -47,6 +47,7 @@ void Locker::Initialize(v8::Isolate* isolate) {
        top_level_ = false;
      }
@@ -1466,10 +1631,10 @@ index bee14b71..863b5df2 100644
    }
  }
  
-diff --git i/src/execution/v8threads.h w/src/execution/v8threads.h
+diff --git a/src/execution/v8threads.h b/src/execution/v8threads.h
 index 69fb91f9..ed0c1f5e 100644
---- i/src/execution/v8threads.h
-+++ w/src/execution/v8threads.h
+--- a/src/execution/v8threads.h
++++ b/src/execution/v8threads.h
 @@ -7,6 +7,7 @@
  
  #include <atomic>
@@ -1520,10 +1685,10 @@ index 69fb91f9..ed0c1f5e 100644
    ThreadId lazily_archived_thread_;
    ThreadState* lazily_archived_thread_state_;
  
-diff --git i/src/heap/heap-inl.h w/src/heap/heap-inl.h
+diff --git a/src/heap/heap-inl.h b/src/heap/heap-inl.h
 index a6942273..6e14d4b7 100644
---- i/src/heap/heap-inl.h
-+++ w/src/heap/heap-inl.h
+--- a/src/heap/heap-inl.h
++++ b/src/heap/heap-inl.h
 @@ -132,6 +132,10 @@ void Heap::SetRootScriptList(Tagged<Object> value) {
    roots_table()[RootIndex::kScriptList] = value.ptr();
  }
@@ -1535,10 +1700,10 @@ index a6942273..6e14d4b7 100644
  void Heap::SetMessageListeners(Tagged<ArrayList> value) {
    roots_table()[RootIndex::kMessageListeners] = value.ptr();
  }
-diff --git i/src/heap/heap.cc w/src/heap/heap.cc
+diff --git a/src/heap/heap.cc b/src/heap/heap.cc
 index c6c40398..5de45a97 100644
---- i/src/heap/heap.cc
-+++ w/src/heap/heap.cc
+--- a/src/heap/heap.cc
++++ b/src/heap/heap.cc
 @@ -1405,14 +1405,25 @@ Heap::DevToolsTraceEventScope::DevToolsTraceEventScope(Heap* heap,
                                                         const char* event_name,
                                                         const char* event_type)
@@ -1601,10 +1766,10 @@ index c6c40398..5de45a97 100644
  
    CompleteArrayBufferSweeping();
  
-diff --git i/src/heap/heap.h w/src/heap/heap.h
+diff --git a/src/heap/heap.h b/src/heap/heap.h
 index 0a763b72..6269f968 100644
---- i/src/heap/heap.h
-+++ w/src/heap/heap.h
+--- a/src/heap/heap.h
++++ b/src/heap/heap.h
 @@ -912,6 +912,7 @@ class Heap final {
  
    V8_INLINE void SetRootMaterializedObjects(Tagged<FixedArray> objects);
@@ -1613,10 +1778,10 @@ index 0a763b72..6269f968 100644
    V8_INLINE void SetRootNoScriptSharedFunctionInfos(Tagged<Object> value);
    V8_INLINE void SetMessageListeners(Tagged<ArrayList> value);
    V8_INLINE void SetFunctionsMarkedForManualOptimization(
-diff --git i/src/heap/local-heap.cc w/src/heap/local-heap.cc
+diff --git a/src/heap/local-heap.cc b/src/heap/local-heap.cc
 index 2bf90536..06a6345a 100644
---- i/src/heap/local-heap.cc
-+++ w/src/heap/local-heap.cc
+--- a/src/heap/local-heap.cc
++++ b/src/heap/local-heap.cc
 @@ -28,7 +28,8 @@
  namespace v8 {
  namespace internal {
@@ -1627,10 +1792,10 @@ index 2bf90536..06a6345a 100644
  
  V8_TLS_DEFINE_GETTER(LocalHeap::TryGetCurrent, LocalHeap*,
                       g_current_local_heap_)
-diff --git i/src/heap/local-heap.h w/src/heap/local-heap.h
+diff --git a/src/heap/local-heap.h b/src/heap/local-heap.h
 index 5f628c69..b21b2dc8 100644
---- i/src/heap/local-heap.h
-+++ w/src/heap/local-heap.h
+--- a/src/heap/local-heap.h
++++ b/src/heap/local-heap.h
 @@ -15,6 +15,7 @@
  
  #include "include/v8-isolate.h"
@@ -1649,10 +1814,10 @@ index 5f628c69..b21b2dc8 100644
  
  // LocalHeap is used by the GC to track all threads with heap access in order to
  // stop them before performing a collection. LocalHeaps can be either Parked or
-diff --git i/src/inspector/value-mirror.cc w/src/inspector/value-mirror.cc
+diff --git a/src/inspector/value-mirror.cc b/src/inspector/value-mirror.cc
 index e4df20d9..96620d6d 100644
---- i/src/inspector/value-mirror.cc
-+++ w/src/inspector/value-mirror.cc
+--- a/src/inspector/value-mirror.cc
++++ b/src/inspector/value-mirror.cc
 @@ -17,6 +17,7 @@
  #include "include/v8-regexp.h"
  #include "include/v8-typed-array.h"
@@ -1674,10 +1839,10 @@ index e4df20d9..96620d6d 100644
    for (const ActiveEntry* entry = activeEntries; entry != nullptr;
         entry = entry->previous) {
      if (entry->object->StrictEquals(object)) {
-diff --git i/src/logging/log.cc w/src/logging/log.cc
+diff --git a/src/logging/log.cc b/src/logging/log.cc
 index b97a34f6..469b9b79 100644
---- i/src/logging/log.cc
-+++ w/src/logging/log.cc
+--- a/src/logging/log.cc
++++ b/src/logging/log.cc
 @@ -1109,7 +1109,7 @@ class Ticker : public sampler::Sampler {
        : sampler::Sampler(reinterpret_cast<v8::Isolate*>(isolate)),
          sampling_thread_(
@@ -1712,10 +1877,10 @@ index b97a34f6..469b9b79 100644
  };
  
  //
-diff --git i/src/objects/compilation-cache-table-inl.h w/src/objects/compilation-cache-table-inl.h
+diff --git a/src/objects/compilation-cache-table-inl.h b/src/objects/compilation-cache-table-inl.h
 index bc628d13..1f0bdfac 100644
---- i/src/objects/compilation-cache-table-inl.h
-+++ w/src/objects/compilation-cache-table-inl.h
+--- a/src/objects/compilation-cache-table-inl.h
++++ b/src/objects/compilation-cache-table-inl.h
 @@ -49,7 +49,8 @@ void CompilationCacheTable::SetEvalJSFunctionsValueAt(
  // the Script. The corresponding value can be either the root SharedFunctionInfo
  // or undefined. The purpose of storing the root SharedFunctionInfo as the value
@@ -1726,10 +1891,10 @@ index bc628d13..1f0bdfac 100644
  // SharedFunctionInfo has aged sufficiently, it is replaced with undefined. In
  // this way, all strong references to large objects are dropped, but there is
  // still a way to get the Script if it happens to still be alive.
-diff --git i/src/objects/compilation-cache-table.cc w/src/objects/compilation-cache-table.cc
+diff --git a/src/objects/compilation-cache-table.cc b/src/objects/compilation-cache-table.cc
 index c9c117d0..40419733 100644
---- i/src/objects/compilation-cache-table.cc
-+++ w/src/objects/compilation-cache-table.cc
+--- a/src/objects/compilation-cache-table.cc
++++ b/src/objects/compilation-cache-table.cc
 @@ -126,6 +126,11 @@ class EvalCacheKey : public HashTableKey {
  
    bool IsMatch(Tagged<Object> other) override {
@@ -1805,10 +1970,10 @@ index c9c117d0..40419733 100644
    cache->ElementAdded();
    return cache;
  }
-diff --git i/src/objects/js-temporal-zoneinfo64.cc w/src/objects/js-temporal-zoneinfo64.cc
+diff --git a/src/objects/js-temporal-zoneinfo64.cc b/src/objects/js-temporal-zoneinfo64.cc
 index d4a36e52..f013fac3 100644
---- i/src/objects/js-temporal-zoneinfo64.cc
-+++ w/src/objects/js-temporal-zoneinfo64.cc
+--- a/src/objects/js-temporal-zoneinfo64.cc
++++ b/src/objects/js-temporal-zoneinfo64.cc
 @@ -16,7 +16,7 @@
  #endif
  
@@ -1887,10 +2052,10 @@ index d4a36e52..f013fac3 100644
  
    const uint32_t* data_32 = static_cast<const uint32_t*>(data);
    std::span<const uint32_t> data_span(data_32, length / 4);
-diff --git i/src/objects/module.cc w/src/objects/module.cc
+diff --git a/src/objects/module.cc b/src/objects/module.cc
 index c5cfc725..f01510f4 100644
---- i/src/objects/module.cc
-+++ w/src/objects/module.cc
+--- a/src/objects/module.cc
++++ b/src/objects/module.cc
 @@ -142,8 +142,8 @@ void Module::RecordErrorInternal(Isolate* isolate, Tagged<Object> error) {
  void Module::ResetGraph(Isolate* isolate, Handle<Module> module) {
    MatchState(
@@ -1948,10 +2113,10 @@ index c5cfc725..f01510f4 100644
        [&](Handle<InState<Module, kPreLinking>> pre_linking) {
          STACK_CHECK(isolate, false);
          if (Handle<InState<SourceTextModule, kPreLinking>> stm;
-diff --git i/src/objects/source-text-module.cc w/src/objects/source-text-module.cc
+diff --git a/src/objects/source-text-module.cc b/src/objects/source-text-module.cc
 index 0789144c..08eb652d 100644
---- i/src/objects/source-text-module.cc
-+++ w/src/objects/source-text-module.cc
+--- a/src/objects/source-text-module.cc
++++ b/src/objects/source-text-module.cc
 @@ -209,8 +209,8 @@ void SourceTextModule::StoreVariable(DirectHandle<SourceTextModule> module,
  
  MaybeHandle<Cell> SourceTextModule::ResolveExport(
@@ -1997,10 +2162,10 @@ index 0789144c..08eb652d 100644
    }
  
    Handle<Script> script(module->GetScript(), isolate);
-diff --git i/src/objects/source-text-module.h w/src/objects/source-text-module.h
+diff --git a/src/objects/source-text-module.h b/src/objects/source-text-module.h
 index 0624b340..8e2c4e66 100644
---- i/src/objects/source-text-module.h
-+++ w/src/objects/source-text-module.h
+--- a/src/objects/source-text-module.h
++++ b/src/objects/source-text-module.h
 @@ -232,23 +232,23 @@ V8_OBJECT class SourceTextModule : public Module {
  
    static V8_WARN_UNUSED_RESULT MaybeHandle<Cell> ResolveExport(
@@ -2031,10 +2196,10 @@ index 0624b340..8e2c4e66 100644
            module,
        DirectHandle<String> module_specifier, Handle<String> export_name,
        MessageLocation loc, bool must_resolve, ResolveSet* resolve_set);
-diff --git i/src/objects/synthetic-module.cc w/src/objects/synthetic-module.cc
+diff --git a/src/objects/synthetic-module.cc b/src/objects/synthetic-module.cc
 index c4917ab8..8b9d5093 100644
---- i/src/objects/synthetic-module.cc
-+++ w/src/objects/synthetic-module.cc
+--- a/src/objects/synthetic-module.cc
++++ b/src/objects/synthetic-module.cc
 @@ -54,8 +54,8 @@ void SyntheticModule::SetExportStrict(Isolate* isolate,
  // https://heycam.github.io/webidl/#smr-resolveexport
  MaybeHandle<Cell> SyntheticModule::ResolveExport(
@@ -2046,10 +2211,10 @@ index c4917ab8..8b9d5093 100644
          module,
      DirectHandle<String> module_specifier, DirectHandle<String> export_name,
      MessageLocation loc, bool must_resolve) {
-diff --git i/src/objects/synthetic-module.h w/src/objects/synthetic-module.h
+diff --git a/src/objects/synthetic-module.h b/src/objects/synthetic-module.h
 index 1ac399d4..e725a058 100644
---- i/src/objects/synthetic-module.h
-+++ w/src/objects/synthetic-module.h
+--- a/src/objects/synthetic-module.h
++++ b/src/objects/synthetic-module.h
 @@ -64,8 +64,8 @@ V8_OBJECT class SyntheticModule : public Module {
  
    static V8_WARN_UNUSED_RESULT MaybeHandle<Cell> ResolveExport(
@@ -2061,10 +2226,10 @@ index 1ac399d4..e725a058 100644
            module,
        DirectHandle<String> module_specifier, DirectHandle<String> export_name,
        MessageLocation loc, bool must_resolve);
-diff --git i/src/profiler/cpu-profiler.cc w/src/profiler/cpu-profiler.cc
+diff --git a/src/profiler/cpu-profiler.cc b/src/profiler/cpu-profiler.cc
 index 953a91dc..ee05f96f 100644
---- i/src/profiler/cpu-profiler.cc
-+++ w/src/profiler/cpu-profiler.cc
+--- a/src/profiler/cpu-profiler.cc
++++ b/src/profiler/cpu-profiler.cc
 @@ -37,14 +37,16 @@ class CpuSampler : public sampler::Sampler {
    CpuSampler(Isolate* isolate, SamplingEventsProcessor* processor)
        : sampler::Sampler(reinterpret_cast<v8::Isolate*>(isolate)),
@@ -2095,10 +2260,10 @@ index 953a91dc..ee05f96f 100644
  };
  
  ProfilingScope::ProfilingScope(Isolate* isolate, ProfilerListener* listener)
-diff --git i/src/regexp/regexp-stack.cc w/src/regexp/regexp-stack.cc
+diff --git a/src/regexp/regexp-stack.cc b/src/regexp/regexp-stack.cc
 index 7f4bdb37..74d5612a 100644
---- i/src/regexp/regexp-stack.cc
-+++ w/src/regexp/regexp-stack.cc
+--- a/src/regexp/regexp-stack.cc
++++ b/src/regexp/regexp-stack.cc
 @@ -60,7 +60,11 @@ void Stack::Delete(Stack* instance) {
  }
  
@@ -2112,10 +2277,10 @@ index 7f4bdb37..74d5612a 100644
      // Force dynamic stacks prior to archiving. Any growth will do. A dynamic
      // stack is needed because stack archival & restoration rely on `memory_`
      // pointing at a fixed-location backing store, whereas the static stack is
-diff --git i/src/sandbox/segmented-table.h w/src/sandbox/segmented-table.h
+diff --git a/src/sandbox/segmented-table.h b/src/sandbox/segmented-table.h
 index c4e813fc..96c403c9 100644
---- i/src/sandbox/segmented-table.h
-+++ w/src/sandbox/segmented-table.h
+--- a/src/sandbox/segmented-table.h
++++ b/src/sandbox/segmented-table.h
 @@ -205,7 +205,7 @@ class V8_EXPORT_PRIVATE SegmentedTable : public SegmentedTableBase {
    // A segmented table uses simple, singly-linked lists to manage free entries.
    // Each entry on the freelist contains the 32-bit index of the next entry. The
@@ -2140,10 +2305,10 @@ index c4e813fc..96c403c9 100644
    constexpr FreelistHead() = default;
    constexpr FreelistHead(uint32_t next, uint32_t length)
        : next_(next), length_(length) {}
-diff --git i/src/tracing/trace-event-no-perfetto.h w/src/tracing/trace-event-no-perfetto.h
+diff --git a/src/tracing/trace-event-no-perfetto.h b/src/tracing/trace-event-no-perfetto.h
 index 033f720d..60e23def 100644
---- i/src/tracing/trace-event-no-perfetto.h
-+++ w/src/tracing/trace-event-no-perfetto.h
+--- a/src/tracing/trace-event-no-perfetto.h
++++ b/src/tracing/trace-event-no-perfetto.h
 @@ -7,6 +7,7 @@
  
  #include <cstdint>
@@ -2205,10 +2370,10 @@ index 033f720d..60e23def 100644
  };
  
  struct Track {
-diff --git i/src/tracing/trace-event.h w/src/tracing/trace-event.h
+diff --git a/src/tracing/trace-event.h b/src/tracing/trace-event.h
 index 6d9f10b2..5eaf057d 100644
---- i/src/tracing/trace-event.h
-+++ w/src/tracing/trace-event.h
+--- a/src/tracing/trace-event.h
++++ b/src/tracing/trace-event.h
 @@ -5,6 +5,8 @@
  #ifndef V8_TRACING_TRACE_EVENT_H_
  #define V8_TRACING_TRACE_EVENT_H_
