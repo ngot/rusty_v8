@@ -390,7 +390,7 @@ index 5e9bbb96..baa5dcf1 100644
 +}  // extern "C"
 diff --git i/src/base/coroutine-local.h w/src/base/coroutine-local.h
 new file mode 100644
-index 00000000..59f88630
+index 00000000..686584e4
 --- /dev/null
 +++ w/src/base/coroutine-local.h
 @@ -0,0 +1,145 @@
@@ -420,7 +420,7 @@ index 00000000..59f88630
 +#include "src/base/base-export.h"
 +
 +// Bumped whenever the table layout or the exported functions change.
-+#define V8_COROUTINE_PATCH_VERSION 27
++#define V8_COROUTINE_PATCH_VERSION 28
 +
 +namespace v8_coroutine {
 +
@@ -683,7 +683,7 @@ index 178470d8..86ea71dc 100644
    }
  }
 diff --git i/src/builtins/builtins-async-generator-gen.cc w/src/builtins/builtins-async-generator-gen.cc
-index b8b0529..29848d5 100644
+index b8b0529d..29848d59 100644
 --- i/src/builtins/builtins-async-generator-gen.cc
 +++ w/src/builtins/builtins-async-generator-gen.cc
 @@ -614,9 +614,9 @@ TF_BUILTIN(AsyncGeneratorYieldWithAwait, AsyncGeneratorBuiltinsAssembler) {
@@ -858,7 +858,7 @@ index 4c65c1a9..69f0cebd 100644
  
  #define PER_ISOLATE_ASSERT_SCOPE_DEFINITION(ScopeType, field, enable)      \
 diff --git i/src/debug/debug.cc w/src/debug/debug.cc
-index a84c6ec0..2db0027d 100644
+index a84c6ec0..99952bdd 100644
 --- i/src/debug/debug.cc
 +++ w/src/debug/debug.cc
 @@ -512,18 +512,21 @@ void Debug::ThreadInit() {
@@ -885,16 +885,20 @@ index a84c6ec0..2db0027d 100644
  char* Debug::ArchiveDebug(char* storage) {
    MemCopy(storage, reinterpret_cast<char*>(&thread_local_),
            ArchiveSpacePerThread());
-@@ -533,6 +536,8 @@ char* Debug::ArchiveDebug(char* storage) {
+@@ -533,6 +536,12 @@ char* Debug::ArchiveDebug(char* storage) {
  char* Debug::RestoreDebug(char* storage) {
    MemCopy(reinterpret_cast<char*>(&thread_local_), storage,
            ArchiveSpacePerThread());
 +  // The hook flag is the isolate's and was computed from the thread that ran before.
 +  UpdateHookOnFunctionCall();
++  // v8-coroutine: with no debugger and no step there is nothing to restore.
++  if (!is_active() && thread_local_.last_step_action_ == StepNone) {
++    return storage + ArchiveSpacePerThread();
++  }
  
    // Enter the isolate.
    v8::Isolate::Scope isolate_scope(reinterpret_cast<v8::Isolate*>(isolate_));
-@@ -1065,7 +1070,7 @@ bool Debug::SetBreakPointForScript(Handle<Script> script,
+@@ -1065,7 +1074,7 @@ bool Debug::SetBreakPointForScript(Handle<Script> script,
                                     DirectHandle<String> condition,
                                     int* source_position, int* id) {
    RCS_SCOPE(isolate_, RuntimeCallCounterId::kDebugger);
@@ -903,7 +907,7 @@ index a84c6ec0..2db0027d 100644
    DirectHandle<BreakPoint> break_point =
        isolate_->factory()->NewBreakPoint(*id, condition);
  #if V8_ENABLE_WEBASSEMBLY
-@@ -1195,7 +1200,7 @@ bool Debug::SetBreakpointForFunction(Handle<SharedFunctionInfo> shared,
+@@ -1195,7 +1204,7 @@ bool Debug::SetBreakpointForFunction(Handle<SharedFunctionInfo> shared,
    if (kind == kInstrumentation) {
      *id = kInstrumentationId;
    } else {
@@ -912,7 +916,7 @@ index a84c6ec0..2db0027d 100644
    }
    DirectHandle<BreakPoint> breakpoint =
        isolate_->factory()->NewBreakPoint(*id, condition);
-@@ -1389,12 +1394,12 @@ void Debug::SetBreakOnNextFunctionCall() {
+@@ -1389,12 +1398,12 @@ void Debug::SetBreakOnNextFunctionCall() {
    // break does not happen, e.g. all called functions are blackboxed or no
    // function is called, then we will clear this flag and let stepping continue
    // its normal business.
@@ -927,7 +931,7 @@ index a84c6ec0..2db0027d 100644
    UpdateHookOnFunctionCall();
  }
  
-@@ -1744,7 +1749,7 @@ void Debug::ClearStepping() {
+@@ -1744,7 +1753,7 @@ void Debug::ClearStepping() {
    thread_local_.fast_forward_to_return_ = false;
    thread_local_.last_frame_count_ = -1;
    thread_local_.target_frame_count_ = -1;
@@ -936,7 +940,7 @@ index a84c6ec0..2db0027d 100644
    thread_local_.scheduled_break_on_next_function_call_ = {};
    clear_restart_frame();
    UpdateHookOnFunctionCall();
-@@ -2971,7 +2976,7 @@ void Debug::UpdateHookOnFunctionCall() {
+@@ -2971,7 +2980,7 @@ void Debug::UpdateHookOnFunctionCall() {
        thread_local_.last_step_action_ == StepInto ||
        step_over_enters_functions() ||
        isolate_->debug_execution_mode() == DebugInfo::kSideEffects ||
@@ -2091,6 +2095,23 @@ index 953a91dc..ee05f96f 100644
  };
  
  ProfilingScope::ProfilingScope(Isolate* isolate, ProfilerListener* listener)
+diff --git i/src/regexp/regexp-stack.cc w/src/regexp/regexp-stack.cc
+index 7f4bdb37..74d5612a 100644
+--- i/src/regexp/regexp-stack.cc
++++ w/src/regexp/regexp-stack.cc
+@@ -60,7 +60,11 @@ void Stack::Delete(Stack* instance) {
+ }
+ 
+ char* Stack::ArchiveStack(char* to) {
+-  if (!thread_local_.owns_memory_) {
++  if (thread_local_.stack_pointer_ == thread_local_.memory_top_) {
++    // v8-coroutine: an empty stack needs no fixed address, so a suspended
++    // coroutine keeps no dynamic one.
++    thread_local_.ResetToStaticStack(this);
++  } else if (!thread_local_.owns_memory_) {
+     // Force dynamic stacks prior to archiving. Any growth will do. A dynamic
+     // stack is needed because stack archival & restoration rely on `memory_`
+     // pointing at a fixed-location backing store, whereas the static stack is
 diff --git i/src/sandbox/segmented-table.h w/src/sandbox/segmented-table.h
 index c4e813fc..96c403c9 100644
 --- i/src/sandbox/segmented-table.h
