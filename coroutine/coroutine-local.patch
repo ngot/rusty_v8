@@ -390,7 +390,7 @@ index 5e9bbb96..baa5dcf1 100644
 +}  // extern "C"
 diff --git a/src/base/coroutine-local.h b/src/base/coroutine-local.h
 new file mode 100644
-index 00000000..5eaa5ad4
+index 00000000..dd8dd24f
 --- /dev/null
 +++ b/src/base/coroutine-local.h
 @@ -0,0 +1,152 @@
@@ -420,7 +420,7 @@ index 00000000..5eaa5ad4
 +#include "src/base/base-export.h"
 +
 +// Bumped whenever the table layout or the exported functions change.
-+#define V8_COROUTINE_PATCH_VERSION 29
++#define V8_COROUTINE_PATCH_VERSION 30
 +
 +namespace v8_coroutine {
 +
@@ -1685,6 +1685,33 @@ index 69fb91f9..ed0c1f5e 100644
    ThreadId lazily_archived_thread_;
    ThreadState* lazily_archived_thread_state_;
  
+diff --git a/src/heap/heap-controller.cc b/src/heap/heap-controller.cc
+index 12b4139e..1175f901 100644
+--- a/src/heap/heap-controller.cc
++++ b/src/heap/heap-controller.cc
+@@ -188,8 +188,10 @@ size_t V8HeapTrait::BoundAllocationLimit(uint64_t current_size, uint64_t limit,
+   limit = std::max(limit, current_size + kMinimumAllocationLimitGrowingStep) +
+           new_space_capacity;
+   const uint64_t halfway_to_the_max = (current_size + max_size) / 2;
++  // An embedder may lower the maximum below the minimum once the heap is set up.
++  const uint64_t floor = std::min<uint64_t>(min_size, halfway_to_the_max);
+   return base::saturated_cast<size_t>(
+-      std::clamp<uint64_t>(limit, min_size, halfway_to_the_max));
++      std::clamp<uint64_t>(limit, floor, halfway_to_the_max));
+ }
+ 
+ size_t GlobalMemoryTrait::BoundAllocationLimit(uint64_t current_size,
+@@ -201,7 +203,9 @@ size_t GlobalMemoryTrait::BoundAllocationLimit(uint64_t current_size,
+           new_space_capacity;
+   const uint64_t halfway_to_the_max = (current_size + max_size) / 2;
+   const uint64_t result =
+-      std::clamp<uint64_t>(limit, min_size, halfway_to_the_max);
++      std::clamp<uint64_t>(
++          limit, std::min<uint64_t>(min_size, halfway_to_the_max),
++          halfway_to_the_max);
+   return base::saturated_cast<size_t>(
+       std::max(result, current_size + kMinimumAllocationLimitGrowingStep));
+ }
 diff --git a/src/heap/heap-inl.h b/src/heap/heap-inl.h
 index a6942273..6e14d4b7 100644
 --- a/src/heap/heap-inl.h
