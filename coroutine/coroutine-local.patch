@@ -390,10 +390,10 @@ index 5e9bbb96..baa5dcf1 100644
 +}  // extern "C"
 diff --git i/src/base/coroutine-local.h w/src/base/coroutine-local.h
 new file mode 100644
-index 00000000..a9f0b3ad
+index 00000000..d5df9bac
 --- /dev/null
 +++ w/src/base/coroutine-local.h
-@@ -0,0 +1,231 @@
+@@ -0,0 +1,238 @@
 +// Copyright 2026 the v8-coroutine authors. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -423,7 +423,7 @@ index 00000000..a9f0b3ad
 +#include "src/base/base-export.h"
 +
 +// Bumped whenever the table layout or the exported functions change.
-+#define V8_COROUTINE_PATCH_VERSION 31
++#define V8_COROUTINE_PATCH_VERSION 33
 +
 +namespace v8_coroutine {
 +
@@ -571,6 +571,13 @@ index 00000000..a9f0b3ad
 +extern "C" {
 +// V8_COROUTINE_PATCH_VERSION of the V8 this was built from.
 +V8_BASE_EXPORT int v8_coroutine_patch_version();
++// V8's `queueMicrotask` builtin as a new function of the current native
++// context, a `v8::Local<v8::Function>`'s pointer in the caller's HandleScope.
++// V8 installs it only under --enable-queue-microtask, and never into a context
++// it serializes, so an embedder that snapshots its globals makes it with this.
++// The function queues into its context's queue and throws a TypeError for an
++// argument that is not callable.
++V8_BASE_EXPORT void* v8_coroutine_queue_microtask_function(void* isolate);
 +// Number of slots in a coroutine's table.
 +V8_BASE_EXPORT size_t v8_coroutine_slot_count();
 +// Fills a new coroutine's table with the values a new thread starts with,
@@ -842,6 +849,24 @@ index 725786e0..fd96be7f 100644
    BIND(&done);
    {
      // Reset the "current microtask" on the isolate.
+diff --git i/src/builtins/builtins.cc w/src/builtins/builtins.cc
+index bf9a3143..0bc40c7f 100644
+--- i/src/builtins/builtins.cc
++++ w/src/builtins/builtins.cc
+@@ -856,9 +856,11 @@ Builtins::JSBuiltinStateFlags Builtins::GetJSBuiltinState(Builtin builtin) {
+     case Builtin::kArrayBufferPrototypeSliceToImmutable:
+       RETURN_FLAG_DEPENDENT_BUILTIN_STATE(v8_flags.js_immutable_arraybuffer);
+ 
+-    // --enable-queue-microtask
++    // --enable-queue-microtask installs it on the global object, but an embedder
++    // makes it without the flag (v8_coroutine_queue_microtask_function), and
++    // optimised code calls only an enabled builtin directly.
+     case Builtin::kGlobalQueueMicrotask:
+-      RETURN_FLAG_DEPENDENT_BUILTIN_STATE(v8_flags.enable_queue_microtask);
++      return JSBuiltinStateFlag::kEnabledFlagDependent;
+ 
+     // --js-iterator-join
+     case Builtin::kIteratorPrototypeJoin:
 diff --git i/src/codegen/compilation-cache.cc w/src/codegen/compilation-cache.cc
 index d4a23d14..8e57ec4c 100644
 --- i/src/codegen/compilation-cache.cc
@@ -2063,6 +2088,35 @@ index 5f628c69..b21b2dc8 100644
  
  // LocalHeap is used by the GC to track all threads with heap access in order to
  // stop them before performing a collection. LocalHeaps can be either Parked or
+diff --git i/src/init/bootstrapper.cc w/src/init/bootstrapper.cc
+index 617c53e2..4d6cfe3e 100644
+--- i/src/init/bootstrapper.cc
++++ w/src/init/bootstrapper.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "src/init/bootstrapper.h"
+ 
++#include "src/base/coroutine-local.h"
++
+ #include "include/v8-function.h"
+ #include "src/api/api-inl.h"
+ #include "src/api/api-natives.h"
+@@ -7107,3 +7109,15 @@ void Bootstrapper::FreeThreadResources() { DCHECK(!IsActive()); }
+ 
+ }  // namespace internal
+ }  // namespace v8
++
++void* v8_coroutine_queue_microtask_function(void* v8_isolate) {
++  auto* isolate = reinterpret_cast<v8::internal::Isolate*>(v8_isolate);
++  v8::internal::DirectHandle<v8::internal::String> name =
++      isolate->factory()->InternalizeUtf8String("queueMicrotask");
++  v8::Local<v8::Function> function =
++      v8::Utils::ToLocal(v8::internal::DirectHandle<v8::internal::JSFunction>(
++          v8::internal::SimpleCreateFunction(
++              isolate, name, v8::internal::Builtin::kGlobalQueueMicrotask, 1,
++              v8::internal::kAdapt)));
++  return *reinterpret_cast<void**>(&function);
++}
 diff --git i/src/inspector/value-mirror.cc w/src/inspector/value-mirror.cc
 index e4df20d9..96620d6d 100644
 --- i/src/inspector/value-mirror.cc
