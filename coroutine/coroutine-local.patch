@@ -849,6 +849,24 @@ index 725786e0..fd96be7f 100644
    BIND(&done);
    {
      // Reset the "current microtask" on the isolate.
+diff --git i/src/builtins/builtins.cc w/src/builtins/builtins.cc
+index bf9a3143..0bc40c7f 100644
+--- i/src/builtins/builtins.cc
++++ w/src/builtins/builtins.cc
+@@ -856,9 +856,11 @@ Builtins::JSBuiltinStateFlags Builtins::GetJSBuiltinState(Builtin builtin) {
+     case Builtin::kArrayBufferPrototypeSliceToImmutable:
+       RETURN_FLAG_DEPENDENT_BUILTIN_STATE(v8_flags.js_immutable_arraybuffer);
+ 
+-    // --enable-queue-microtask
++    // --enable-queue-microtask installs it on the global object, but an embedder
++    // makes it without the flag (v8_coroutine_queue_microtask_function), and
++    // optimised code calls only an enabled builtin directly.
+     case Builtin::kGlobalQueueMicrotask:
+-      RETURN_FLAG_DEPENDENT_BUILTIN_STATE(v8_flags.enable_queue_microtask);
++      return JSBuiltinStateFlag::kEnabledFlagDependent;
+ 
+     // --js-iterator-join
+     case Builtin::kIteratorPrototypeJoin:
 diff --git i/src/codegen/compilation-cache.cc w/src/codegen/compilation-cache.cc
 index d4a23d14..8e57ec4c 100644
 --- i/src/codegen/compilation-cache.cc
