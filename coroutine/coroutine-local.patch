@@ -792,10 +792,32 @@ index b8b0529d..29848d59 100644
      using Traits = ObjectTraits<AsyncResumeTask>;
      StoreObjectFieldNoWriteBarrier(task, Traits::kGeneratorOffset, generator);
 diff --git i/src/builtins/builtins-microtask-queue-gen.cc w/src/builtins/builtins-microtask-queue-gen.cc
-index 725786e0..fd96be7f 100644
+index 725786e0..38ffba47 100644
 --- i/src/builtins/builtins-microtask-queue-gen.cc
 +++ w/src/builtins/builtins-microtask-queue-gen.cc
-@@ -764,9 +764,16 @@ TF_BUILTIN(EnqueueMicrotask, MicrotaskQueueBuiltinsAssembler) {
+@@ -7,6 +7,7 @@
+ #include "src/execution/microtask-queue.h"
+ #include "src/handles/handle-scope-implementer.h"
+ #include "src/objects/js-generator-inl.h"
++#include "src/objects/js-promise.h"
+ #include "src/objects/js-weak-refs.h"
+ #include "src/objects/microtask-inl.h"
+ #include "src/objects/promise.h"
+@@ -40,6 +41,13 @@ class MicrotaskQueueBuiltinsAssembler : public CodeStubAssembler {
+   TNode<IntPtrT> CalculateRingBufferStartOffsetWithoutCapacityMask(
+       TNode<IntPtrT> start);
+ 
++#ifdef V8_ENABLE_CONTINUATION_PRESERVED_EMBEDDER_DATA
++  // v8-coroutine: the builtins reach a microtask's private field through this.
++  TNode<Object> LoadMicrotaskData(TNode<Microtask> microtask) {
++    return LoadObjectField(
++        microtask, offsetof(Microtask, continuation_preserved_embedder_data_));
++  }
++#endif
+   void PrepareForContext(TNode<Context> microtask_context,
+                          TNode<IntPtrT> baseline_entered_context_count,
+                          Label* bailout);
+@@ -764,9 +772,16 @@ TF_BUILTIN(EnqueueMicrotask, MicrotaskQueueBuiltinsAssembler) {
  
    // |microtask_queue| has an unused slot to store |microtask|.
    {
@@ -814,7 +836,7 @@ index 725786e0..fd96be7f 100644
      StoreNoWriteBarrier(MachineType::PointerRepresentation(), microtask_queue,
                          IntPtrConstant(MicrotaskQueue::kSizeOffset),
                          IntPtrAdd(size, IntPtrConstant(1)));
-@@ -851,7 +858,8 @@ TF_BUILTIN(RunMicrotasks, MicrotaskQueueBuiltinsAssembler) {
+@@ -851,7 +866,8 @@ TF_BUILTIN(RunMicrotasks, MicrotaskQueueBuiltinsAssembler) {
    TNode<IntPtrT> size = GetMicrotaskQueueSize(microtask_queue);
  
    // Exit if the queue is empty.
@@ -824,24 +846,88 @@ index 725786e0..fd96be7f 100644
  
    TNode<RawPtrT> ring_buffer = GetMicrotaskRingBuffer(microtask_queue);
    TNode<IntPtrT> capacity = GetMicrotaskQueueCapacity(microtask_queue);
-@@ -876,6 +884,24 @@ TF_BUILTIN(RunMicrotasks, MicrotaskQueueBuiltinsAssembler) {
+@@ -876,6 +892,88 @@ TF_BUILTIN(RunMicrotasks, MicrotaskQueueBuiltinsAssembler) {
    IncrementFinishedMicrotaskCount(microtask_queue);
    Goto(&loop);
  
-+  // v8-coroutine: a batch continues with the default queue's next job.
++  // v8-coroutine: a batch continues with the default queue's next job, taken
++  // here so that a job costs no call into C++.
 +  BIND(&empty);
 +  {
-+    TNode<IntPtrT> left = Load<IntPtrT>(
-+        microtask_queue, IntPtrConstant(MicrotaskQueue::kBatchLeftOffset));
++    auto field = [&](TNode<RawPtrT> queue, size_t offset) {
++      return Load<IntPtrT>(queue, IntPtrConstant(offset));
++    };
++    TNode<IntPtrT> left =
++        field(microtask_queue, MicrotaskQueue::kBatchLeftOffset);
 +    GotoIf(WordEqual(left, IntPtrConstant(0)), &done);
-+    TNode<ExternalReference> refill =
-+        ExternalConstant(ExternalReference::refill_microtask_batch_function());
-+    TNode<IntPtrT> address = UncheckedCast<IntPtrT>(CallCFunction(
-+        refill, MachineType::IntPtr(),
-+        std::make_pair(MachineType::Pointer(), microtask_queue)));
-+    GotoIf(WordEqual(address, IntPtrConstant(0)), &done);
-+    RunSingleMicrotask(current_context, baseline_entered_context_count,
-+                       CAST(BitcastWordToTagged(address)));
++    auto set_left = [&](TNode<IntPtrT> value) {
++      StoreNoWriteBarrier(
++          MachineType::PointerRepresentation(), microtask_queue,
++          IntPtrConstant(MicrotaskQueue::kBatchLeftOffset), value);
++    };
++    // The batch ends here unless the next job is taken below.
++    set_left(IntPtrConstant(0));
++
++    GotoIf(TaggedEqual(
++               LoadFullTagged(IsolateField(IsolateFieldId::kException)),
++               CodeAssembler::LoadRoot(RootIndex::kTerminationException)),
++           &done);
++
++    TNode<RawPtrT> from = Load<RawPtrT>(
++        microtask_queue,
++        IntPtrConstant(MicrotaskQueue::kBatchFromOffset));
++    TNode<IntPtrT> from_size = GetMicrotaskQueueSize(from);
++    GotoIf(WordEqual(from_size, IntPtrConstant(0)), &done);
++    GotoIf(WordNotEqual(
++               field(from, MicrotaskQueue::kEpochOffset),
++               field(microtask_queue, MicrotaskQueue::kBatchEpochOffset)),
++           &done);
++
++    TNode<IntPtrT> from_start = GetMicrotaskQueueStart(from);
++    TNode<IntPtrT> from_offset =
++        CalculateRingBufferStartOffsetWithoutCapacityMask(from_start);
++    TNode<RawPtrT> turn_ring = Load<RawPtrT>(
++        from, IntPtrConstant(MicrotaskQueue::kTurnRingOffset));
++    GotoIf(WordNotEqual(
++               Load<IntPtrT>(turn_ring, from_offset),
++               field(microtask_queue, MicrotaskQueue::kBatchTurnOffset)),
++           &done);
++
++    TNode<RawPtrT> job_pointer =
++        Load<RawPtrT>(GetMicrotaskRingBuffer(from), from_offset);
++    TNode<Microtask> job = CAST(BitcastWordToTagged(job_pointer));
++#ifdef V8_ENABLE_CONTINUATION_PRESERVED_EMBEDDER_DATA
++    TNode<Object> data = LoadMicrotaskData(job);
++    GotoIf(WordNotEqual(
++               BitcastTaggedToWord(data),
++               field(microtask_queue, MicrotaskQueue::kBatchDataOffset)),
++           &done);
++#endif
++
++    // Smi zero, or a promise the batch ends with once it settles.
++    Label take(this), check_promise(this);
++    TNode<Object> promise = BitcastWordToTagged(
++        field(microtask_queue, MicrotaskQueue::kBatchPromiseOffset));
++    Branch(TaggedIsSmi(promise), &take, &check_promise);
++    BIND(&check_promise);
++    {
++      TNode<Int32T> flags = SmiToInt32(LoadObjectField<Smi>(
++          CAST(promise), offsetof(JSPromise, flags_)));
++      Branch(Word32Equal(Word32And(flags, Int32Constant(
++                                              JSPromise::Flags::StatusBits::
++                                                  kMask)),
++                         Int32Constant(v8::Promise::kPending)),
++             &take, &done);
++    }
++
++    BIND(&take);
++    SetMicrotaskQueueSize(from, IntPtrSub(from_size, IntPtrConstant(1)));
++    SetMicrotaskQueueStart(
++        from, WordAnd(IntPtrAdd(from_start, IntPtrConstant(1)),
++                      IntPtrSub(GetMicrotaskQueueCapacity(from),
++                                IntPtrConstant(1))));
++    set_left(IntPtrSub(left, IntPtrConstant(1)));
++    RunSingleMicrotask(current_context, baseline_entered_context_count, job);
 +    IncrementFinishedMicrotaskCount(microtask_queue);
 +    Goto(&loop);
 +  }
@@ -971,32 +1057,6 @@ index 751a25d3..1a8655e3 100644
  
      auto finalization_status = FinalizeSingleUnoptimizedCompilationJob(
          job.get(), shared_info, isolate,
-diff --git i/src/codegen/external-reference.cc w/src/codegen/external-reference.cc
-index 6afe0654..d5fc1c3a 100644
---- i/src/codegen/external-reference.cc
-+++ w/src/codegen/external-reference.cc
-@@ -487,6 +487,9 @@ FUNCTION_REFERENCE(debug_get_coverage_info_function, DebugGetCoverageInfo)
- FUNCTION_REFERENCE(delete_handle_scope_extensions,
-                    HandleScope::DeleteExtensions)
- 
-+FUNCTION_REFERENCE(refill_microtask_batch_function,
-+                   MicrotaskQueue::RefillBatch)
-+
- FUNCTION_REFERENCE(ephemeron_key_write_barrier_function,
-                    WriteBarrier::EphemeronKeyWriteBarrierFromCode)
- 
-diff --git i/src/codegen/external-reference.h w/src/codegen/external-reference.h
-index 6c47d7b7..b307e31f 100644
---- i/src/codegen/external-reference.h
-+++ w/src/codegen/external-reference.h
-@@ -118,6 +118,7 @@ enum class IsolateFieldId : uint8_t;
-   V(debug_break_at_entry_function, "DebugBreakAtEntry")                        \
-   V(debug_get_coverage_info_function, "DebugGetCoverageInfo")                  \
-   V(delete_handle_scope_extensions, "HandleScope::DeleteExtensions")           \
-+  V(refill_microtask_batch_function, "MicrotaskQueue::RefillBatch")            \
-   V(ephemeron_key_write_barrier_function,                                      \
-     "Heap::EphemeronKeyWriteBarrierFromCode")                                  \
-   V(get_date_field_function, "JSDate::GetField")                               \
 diff --git i/src/common/assert-scope.cc w/src/common/assert-scope.cc
 index 4c65c1a9..69f0cebd 100644
 --- i/src/common/assert-scope.cc
@@ -1295,10 +1355,10 @@ index c1917812..470c88e5 100644
  #undef FIELD_ACCESSOR
  #undef THREAD_LOCAL_TOP_ACCESSOR
 diff --git i/src/execution/microtask-queue.cc w/src/execution/microtask-queue.cc
-index 10bbafe7..f941b711 100644
+index 10bbafe7..1d608f6d 100644
 --- i/src/execution/microtask-queue.cc
 +++ w/src/execution/microtask-queue.cc
-@@ -12,11 +12,13 @@
+@@ -12,6 +12,7 @@
  #include "include/cppgc/visitor.h"
  #include "include/v8-cppgc.h"
  #include "src/api/api-inl.h"
@@ -1306,13 +1366,7 @@ index 10bbafe7..f941b711 100644
  #include "src/base/logging.h"
  #include "src/execution/isolate-inl.h"
  #include "src/handles/handle-scope-implementer-inl.h"
- #include "src/handles/handles-inl.h"
- #include "src/heap/heap-inl.h"
-+#include "src/objects/js-promise-inl.h"
- #include "src/objects/microtask-inl.h"
- #include "src/objects/visitors.h"
- #include "src/roots/roots-inl.h"
-@@ -34,6 +36,13 @@ const size_t MicrotaskQueue::kStartOffset = OFFSET_OF(MicrotaskQueue, start_);
+@@ -34,6 +35,25 @@ const size_t MicrotaskQueue::kStartOffset = OFFSET_OF(MicrotaskQueue, start_);
  const size_t MicrotaskQueue::kFinishedMicrotaskCountOffset =
      OFFSET_OF(MicrotaskQueue, finished_microtask_count_);
  
@@ -1322,11 +1376,23 @@ index 10bbafe7..f941b711 100644
 +    OFFSET_OF(MicrotaskQueue, current_turn_);
 +const size_t MicrotaskQueue::kBatchLeftOffset =
 +    OFFSET_OF(MicrotaskQueue, batch_left_);
++const size_t MicrotaskQueue::kBatchFromOffset =
++    OFFSET_OF(MicrotaskQueue, batch_from_);
++const size_t MicrotaskQueue::kBatchDataOffset =
++    OFFSET_OF(MicrotaskQueue, batch_data_);
++const size_t MicrotaskQueue::kBatchPromiseOffset =
++    OFFSET_OF(MicrotaskQueue, batch_promise_);
++const size_t MicrotaskQueue::kBatchTurnOffset =
++    OFFSET_OF(MicrotaskQueue, batch_turn_);
++const size_t MicrotaskQueue::kBatchEpochOffset =
++    OFFSET_OF(MicrotaskQueue, batch_epoch_);
++const size_t MicrotaskQueue::kEpochOffset =
++    OFFSET_OF(MicrotaskQueue, epoch_);
 +
  const intptr_t MicrotaskQueue::kMinimumCapacity = 8;
  
  // static
-@@ -66,6 +75,7 @@ MicrotaskQueue::MicrotaskQueue() = default;
+@@ -66,6 +86,7 @@ MicrotaskQueue::MicrotaskQueue() = default;
  
  MicrotaskQueue::~MicrotaskQueue() {
    delete[] ring_buffer_;
@@ -1334,7 +1400,7 @@ index 10bbafe7..f941b711 100644
  }
  
  void MicrotaskQueue::Trace(cppgc::Visitor* visitor) const {
-@@ -126,6 +136,8 @@ void MicrotaskQueue::EnqueueMicrotask(Tagged<Microtask> microtask) {
+@@ -126,6 +147,8 @@ void MicrotaskQueue::EnqueueMicrotask(Tagged<Microtask> microtask) {
  
    DCHECK_LT(size_, capacity_);
    ring_buffer_[(start_ + size_) % capacity_] = microtask.ptr();
@@ -1343,7 +1409,7 @@ index 10bbafe7..f941b711 100644
    ++size_;
  }
  
-@@ -234,6 +246,8 @@ int MicrotaskQueue::RunMicrotasks(Isolate* isolate) {
+@@ -234,6 +257,8 @@ int MicrotaskQueue::RunMicrotasks(Isolate* isolate) {
      DCHECK(maybe_result.is_null());
      delete[] ring_buffer_;
      ring_buffer_ = nullptr;
@@ -1352,7 +1418,7 @@ index 10bbafe7..f941b711 100644
      capacity_ = 0;
      size_ = 0;
      start_ = 0;
-@@ -249,6 +263,12 @@ int MicrotaskQueue::RunMicrotasks(Isolate* isolate) {
+@@ -249,6 +274,12 @@ int MicrotaskQueue::RunMicrotasks(Isolate* isolate) {
  }
  
  void MicrotaskQueue::IterateMicrotasks(RootVisitor* visitor) {
@@ -1365,7 +1431,7 @@ index 10bbafe7..f941b711 100644
    if (size_) {
      // Iterate pending Microtasks as root objects to avoid the write barrier for
      // all single Microtask. If this hurts the GC performance, use a FixedArray.
-@@ -278,6 +298,8 @@ void MicrotaskQueue::IterateMicrotasks(RootVisitor* visitor) {
+@@ -278,6 +309,8 @@ void MicrotaskQueue::IterateMicrotasks(RootVisitor* visitor) {
  void MicrotaskQueue::ClearMicrotasks() {
    delete[] ring_buffer_;
    ring_buffer_ = nullptr;
@@ -1374,7 +1440,7 @@ index 10bbafe7..f941b711 100644
    capacity_ = 0;
    size_ = 0;
    start_ = 0;
-@@ -359,15 +381,198 @@ Tagged<Microtask> MicrotaskQueue::get(intptr_t index) const {
+@@ -359,15 +392,169 @@ Tagged<Microtask> MicrotaskQueue::get(intptr_t index) const {
  void MicrotaskQueue::ResizeBuffer(intptr_t new_capacity) {
    DCHECK_LE(size_, new_capacity);
    Address* new_ring_buffer = new Address[new_capacity];
@@ -1423,36 +1489,6 @@ index 10bbafe7..f941b711 100644
 +
 +namespace v8 {
 +namespace internal {
-+
-+// Called by the RunMicrotasks builtin when a queue runs empty: no allocation.
-+Address MicrotaskQueue::RefillBatch(MicrotaskQueue* queue) {
-+  Isolate* isolate = Isolate::Current();
-+  MicrotaskQueue* from = isolate->default_microtask_queue();
-+  intptr_t left = queue->batch_left_;
-+  queue->batch_left_ = 0;
-+  if (left <= 0 || from->size() == 0 || from->epoch_ != queue->batch_epoch_ ||
-+      from->turn_at(0) != queue->batch_turn_ ||
-+      isolate->is_execution_terminating()) {
-+    return 0;
-+  }
-+#ifdef V8_ENABLE_CONTINUATION_PRESERVED_EMBEDDER_DATA
-+  Tagged<Microtask> job = from->get(0);
-+  if (job->continuation_preserved_embedder_data().ptr() != queue->batch_data_) {
-+    return 0;
-+  }
-+  Tagged<Object> promise(queue->batch_promise_);
-+  if (!IsSmi(promise) &&
-+      Cast<JSPromise>(promise)->status() != v8::Promise::kPending) {
-+    return 0;
-+  }
-+  from->start_ = (from->start_ + 1) % from->capacity_;
-+  --from->size_;
-+  queue->batch_left_ = left - 1;
-+  return job.ptr();
-+#else
-+  return 0;
-+#endif
-+}
 +
 +}  // namespace internal
 +}  // namespace v8
@@ -1524,6 +1560,7 @@ index 10bbafe7..f941b711 100644
 +      promise == nullptr ? v8::internal::Smi::zero().ptr()
 +                         : *reinterpret_cast<v8::internal::Address*>(promise);
 +  target->batch_turn_ = turn;
++  target->batch_from_ = isolate->default_microtask_queue();
 +  target->batch_epoch_ = isolate->default_microtask_queue()->epoch_;
 +  target->batch_left_ = max;
 +#endif
@@ -1574,20 +1611,26 @@ index 10bbafe7..f941b711 100644
 +#endif
 +}
 diff --git i/src/execution/microtask-queue.h w/src/execution/microtask-queue.h
-index 43d995c0..9039ebc5 100644
+index 43d995c0..5b5c3f69 100644
 --- i/src/execution/microtask-queue.h
 +++ w/src/execution/microtask-queue.h
-@@ -127,6 +127,9 @@ class V8_EXPORT_PRIVATE MicrotaskQueue final : public v8::MicrotaskQueue {
+@@ -127,6 +127,15 @@ class V8_EXPORT_PRIVATE MicrotaskQueue final : public v8::MicrotaskQueue {
    static const size_t kSizeOffset;
    static const size_t kStartOffset;
    static const size_t kFinishedMicrotaskCountOffset;
 +  static const size_t kTurnRingOffset;
 +  static const size_t kCurrentTurnOffset;
 +  static const size_t kBatchLeftOffset;
++  static const size_t kBatchFromOffset;
++  static const size_t kBatchDataOffset;
++  static const size_t kBatchPromiseOffset;
++  static const size_t kBatchTurnOffset;
++  static const size_t kBatchEpochOffset;
++  static const size_t kEpochOffset;
  
    static const intptr_t kMinimumCapacity;
  
-@@ -145,6 +148,34 @@ class V8_EXPORT_PRIVATE MicrotaskQueue final : public v8::MicrotaskQueue {
+@@ -145,6 +154,35 @@ class V8_EXPORT_PRIVATE MicrotaskQueue final : public v8::MicrotaskQueue {
    intptr_t start_ = 0;
    Address* ring_buffer_ = nullptr;
  
@@ -1606,16 +1649,17 @@ index 43d995c0..9039ebc5 100644
 +
 +  // v8-coroutine: a queue holding one taken job may continue with the default
 +  // queue's next jobs while they belong to the same continuation (see
-+  // v8_coroutine_microtask_batch). Returns the next job's address, or 0.
-+  static Address RefillBatch(MicrotaskQueue* queue);
++  // v8_coroutine_microtask_batch). The RunMicrotasks builtin takes them, and
++  // reads these fields at the word size.
 +
 +  intptr_t batch_left_ = 0;
 +  Address batch_data_ = 0;
 +  Address batch_promise_ = 0;
-+  uint32_t batch_turn_ = 0;
-+  uint64_t batch_epoch_ = 0;
++  MicrotaskQueue* batch_from_ = nullptr;
++  Address batch_turn_ = 0;
++  uintptr_t batch_epoch_ = 0;
 +  // On the default queue: bumped to end every batch.
-+  uint64_t epoch_ = 0;
++  uintptr_t epoch_ = 0;
 +
 + private:
 +
