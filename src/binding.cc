@@ -4962,8 +4962,8 @@ class PrototypeChainHas final : public v8::QueryObjectPredicate {
 
 // `v8.queryObjects(prototype)`: every object of the current context whose
 // prototype chain contains `prototype`, as Node implements it.
-const v8::Array* v8__HeapProfiler__QueryObjects(
-    v8::Isolate* isolate, const v8::Object* prototype) {
+const v8::Array* v8__HeapProfiler__QueryObjects(v8::Isolate* isolate,
+                                                const v8::Object* prototype) {
   auto context = isolate->GetCurrentContext();
   PrototypeChainHas predicate(context, ptr_to_local(prototype));
   std::vector<v8::Global<v8::Object>> objects;
@@ -4973,8 +4973,7 @@ const v8::Array* v8__HeapProfiler__QueryObjects(
   for (auto& object : objects) {
     result.push_back(object.Get(isolate));
   }
-  return local_to_ptr(
-      v8::Array::New(isolate, result.data(), result.size()));
+  return local_to_ptr(v8::Array::New(isolate, result.data(), result.size()));
 }
 
 const v8::Array* v8__Isolate__BuildEmbedderGraphToArray(
