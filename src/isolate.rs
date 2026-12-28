@@ -708,6 +708,7 @@ unsafe extern "C" {
   fn v8__Isolate__MemoryPressureNotification(this: *mut RealIsolate, level: u8);
   fn v8__Isolate__ClearKeptObjects(isolate: *mut RealIsolate);
   fn v8__Isolate__LowMemoryNotification(isolate: *mut RealIsolate);
+  fn v8__Isolate__AbortConcurrentOptimization(isolate: *mut RealIsolate);
   fn v8__Isolate__ContextDisposedNotification(
     isolate: *mut RealIsolate,
     dependants: ContextDependants,
@@ -1501,6 +1502,15 @@ impl Isolate {
   #[inline(always)]
   pub fn low_memory_notification(&mut self) {
     unsafe { v8__Isolate__LowMemoryNotification(self.as_real_ptr()) }
+  }
+
+  /// Drops the queued concurrent compile jobs and waits for the running ones.
+  ///
+  /// A job holds what it compiles, so a collection cannot free it while the
+  /// job runs, [`Isolate::low_memory_notification`] included.
+  #[inline(always)]
+  pub fn abort_concurrent_optimization(&mut self) {
+    unsafe { v8__Isolate__AbortConcurrentOptimization(self.as_real_ptr()) }
   }
 
   /// Tells the VM whether the embedder is currently idle or not.

@@ -344,6 +344,13 @@ void v8__Isolate__LowMemoryNotification(v8::Isolate* isolate) {
   isolate->LowMemoryNotification();
 }
 
+// Not in V8's API: its collections abort concurrent compile jobs without
+// waiting for the ones that already run.
+void v8__Isolate__AbortConcurrentOptimization(v8::Isolate* isolate) {
+  reinterpret_cast<v8::internal::Isolate*>(isolate)
+      ->AbortConcurrentOptimization(v8::internal::BlockingBehavior::kBlock);
+}
+
 void v8__Isolate__ContextDisposedNotification(
     v8::Isolate* isolate, v8::ContextDependants dependants) {
   isolate->ContextDisposedNotification(dependants);

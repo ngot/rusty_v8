@@ -22,6 +22,7 @@ An embedder does not build V8: rusty_v8's own `build.rs` downloads the archive f
 | `.gn`                              | `v8_typed_array_max_size_in_heap = 64` (upstream: 0) and `v8_enable_seeded_array_index_hash = true` (upstream: false, hash flooding), the reasons beside them                |
 | `tests/test_coroutine_patch.rs`    | Every export the patch adds links, and the archive reports the patch's version                                                                                              |
 | `tests/test_array_index_hash.rs`   | Colliding numeric-string keys do not make a table quadratic                                                                                                                 |
+| `tests/test_abort_concurrent_optimization.rs` | `Isolate::AbortConcurrentOptimization`: a collection after it frees what a compile job held |
 | `tests/test_set_source_text_module_export.rs` | `Module::SetSourceTextModuleExport`: every reader of the binding, optimised code included, sees the written value |
 | `.github/workflows/coroutine.yml`  | Build, test and release; upstream's `ci.yml` is deleted on this branch so a tag does not start its matrix                                                                   |
 
