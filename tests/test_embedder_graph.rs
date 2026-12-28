@@ -70,13 +70,6 @@ fn embedder_graph_nodes_and_edges_reach_the_snapshot() {
   assert!(snapshot.contains("histograms"));
 }
 
-// Known failure on Windows: both tests abort with 0xc0000005 (access violation)
-// in the new V8 entry points before any assertion. The Linux and macOS runs pass;
-// Windows needs its own diagnosis, which this machine (Linux) cannot do.
-#[cfg_attr(
-  windows,
-  ignore = "known 0xc0000005 in v8 embedder graph/queryObjects on Windows"
-)]
 #[test]
 fn build_embedder_graph_array_returns_the_graph_as_js() {
   setup::initialize();
@@ -115,10 +108,6 @@ fn build_embedder_graph_array_returns_the_graph_as_js() {
   assert!(names.iter().any(|name| name == "<JS Node>"), "{names:?}");
 }
 
-#[cfg_attr(
-  windows,
-  ignore = "known 0xc0000005 in v8 embedder graph/queryObjects on Windows"
-)]
 #[test]
 fn query_objects_finds_instances_of_a_prototype() {
   setup::initialize();

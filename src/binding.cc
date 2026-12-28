@@ -4962,8 +4962,8 @@ class PrototypeChainHas final : public v8::QueryObjectPredicate {
 
 // `v8.queryObjects(prototype)`: every object of the current context whose
 // prototype chain contains `prototype`, as Node implements it.
-v8::Local<v8::Array> v8__HeapProfiler__QueryObjects(
-    v8::Isolate* isolate, const v8::Object* prototype) {
+const v8::Array* v8__HeapProfiler__QueryObjects(v8::Isolate* isolate,
+                                                const v8::Object* prototype) {
   auto context = isolate->GetCurrentContext();
   PrototypeChainHas predicate(context, ptr_to_local(prototype));
   std::vector<v8::Global<v8::Object>> objects;
@@ -4973,10 +4973,10 @@ v8::Local<v8::Array> v8__HeapProfiler__QueryObjects(
   for (auto& object : objects) {
     result.push_back(object.Get(isolate));
   }
-  return v8::Array::New(isolate, result.data(), result.size());
+  return local_to_ptr(v8::Array::New(isolate, result.data(), result.size()));
 }
 
-v8::Local<v8::Array> v8__Isolate__BuildEmbedderGraphToArray(
+const v8::Array* v8__Isolate__BuildEmbedderGraphToArray(
     v8::Isolate* isolate, const v8::Value* const* values, size_t count) {
   JSGraph graph(isolate);
   isolate->GetHeapProfiler()->BuildEmbedderGraph(isolate, &graph);
@@ -4984,8 +4984,8 @@ v8::Local<v8::Array> v8__Isolate__BuildEmbedderGraphToArray(
     graph.V8Node(ptr_to_local(values[i]));
   }
   v8::Local<v8::Array> result;
-  if (!graph.CreateObject().ToLocal(&result)) return {};
-  return result;
+  if (!graph.CreateObject().ToLocal(&result)) return nullptr;
+  return local_to_ptr(result);
 }
 
 void v8__HeapProfiler__AddBuildEmbedderGraphCallback(
