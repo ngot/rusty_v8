@@ -257,6 +257,12 @@ unsafe extern "C" {
     export_name: *const String,
     export_value: *const Value,
   ) -> MaybeBool;
+  fn v8__Module__SetSourceTextModuleExport(
+    this: *const Module,
+    isolate: *const RealIsolate,
+    export_name: *const String,
+    export_value: *const Value,
+  ) -> MaybeBool;
   fn v8__Module__GetUnboundModuleScript(
     this: *const Module,
   ) -> *const UnboundModuleScript;
@@ -568,6 +574,32 @@ impl Module {
   ) -> Option<bool> {
     unsafe {
       v8__Module__SetSyntheticModuleExport(
+        self,
+        scope.get_isolate_ptr(),
+        &*export_name,
+        &*export_value,
+      )
+    }
+    .into()
+  }
+
+  /// Writes export_value into the binding that this module exports as
+  /// export_name, even a `const` one, so that the module itself, its importers
+  /// and its namespace all read the new value. A re-exported name writes the
+  /// binding of the module that declares it. This method must be called only on
+  /// an instantiated SourceTextModule; a later evaluation of the declaration
+  /// overwrites the value. An error is thrown if there is no such export.
+  /// Returns Some(true) on success, None if an error was thrown.
+  #[must_use]
+  #[inline(always)]
+  pub fn set_source_text_module_export<'s>(
+    &self,
+    scope: &mut PinScope<'s, '_>,
+    export_name: Local<'s, String>,
+    export_value: Local<'s, Value>,
+  ) -> Option<bool> {
+    unsafe {
+      v8__Module__SetSourceTextModuleExport(
         self,
         scope.get_isolate_ptr(),
         &*export_name,
