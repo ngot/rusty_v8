@@ -4571,6 +4571,14 @@ MaybeBool v8__Module__SetSyntheticModuleExport(const v8::Module& self,
       isolate, ptr_to_local(export_name), ptr_to_local(export_value)));
 }
 
+MaybeBool v8__Module__SetSourceTextModuleExport(const v8::Module& self,
+                                                v8::Isolate* isolate,
+                                                const v8::String* export_name,
+                                                const v8::Value* export_value) {
+  return maybe_to_maybe_bool(ptr_to_local(&self)->SetSourceTextModuleExport(
+      isolate, ptr_to_local(export_name), ptr_to_local(export_value)));
+}
+
 const v8::UnboundModuleScript* v8__Module__GetUnboundModuleScript(
     const v8::Module& self) {
   return local_to_ptr(ptr_to_local(&self)->GetUnboundModuleScript());

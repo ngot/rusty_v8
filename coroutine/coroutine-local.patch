@@ -16,8 +16,32 @@ index ee77b9b6..a8447677 100644
    void SetGetDetachednessCallback(GetDetachednessCallback callback, void* data);
  
    /**
+diff --git i/include/v8-script.h w/include/v8-script.h
+index 3a67e56c..d7fea2da 100644
+--- i/include/v8-script.h
++++ w/include/v8-script.h
+@@ -402,6 +402,19 @@ class V8_EXPORT Module : public Data {
+   V8_WARN_UNUSED_RESULT Maybe<bool> SetSyntheticModuleExport(
+       Isolate* isolate, Local<String> export_name, Local<Value> export_value);
+ 
++  /**
++   * Writes export_value into the binding that this module exports as
++   * export_name, even a `const` one, so that the module itself, its importers
++   * and its namespace all read the new value. A re-exported name writes the
++   * binding of the module that declares it. An embedder's module mocking needs
++   * this. This method must be called only on a SourceTextModule that has been
++   * instantiated; a later evaluation of the declaration overwrites the value.
++   * Throws a ReferenceError if the module has no such export.
++   * Returns Just(true) on success, Nothing<bool>() if an error was thrown.
++   */
++  V8_WARN_UNUSED_RESULT Maybe<bool> SetSourceTextModuleExport(
++      Isolate* isolate, Local<String> export_name, Local<Value> export_value);
++
+   /**
+    * Search the modules requested directly or indirectly by the module for
+    * any top-level await that has not yet resolved. If there is any, the
 diff --git i/src/api/api.cc w/src/api/api.cc
-index 5e9bbb96..baa5dcf1 100644
+index 5e9bbb96..f3997a33 100644
 --- i/src/api/api.cc
 +++ w/src/api/api.cc
 @@ -26,6 +26,7 @@
@@ -28,7 +52,41 @@ index 5e9bbb96..baa5dcf1 100644
  #include "include/v8-platform.h"
  #include "include/v8-primitive-object.h"
  #include "include/v8-profiler.h"
-@@ -12211,6 +12212,11 @@ void HeapProfiler::RemoveBuildEmbedderGraphCallback(
+@@ -2649,6 +2650,33 @@ Maybe<bool> Module::SetSyntheticModuleExport(Isolate* v8_isolate,
+   return Just(true);
+ }
+ 
++Maybe<bool> Module::SetSourceTextModuleExport(Isolate* v8_isolate,
++                                              Local<String> export_name,
++                                              Local<v8::Value> export_value) {
++  auto i_isolate = reinterpret_cast<i::Isolate*>(v8_isolate);
++  auto i_export_name = Utils::OpenDirectHandle(*export_name);
++  auto i_export_value = Utils::OpenDirectHandle(*export_value);
++  auto self = Utils::OpenHandle(this);
++  Utils::ApiCheck(
++      i::IsSourceTextModule(*self) && GetStatus() >= kInstantiated,
++      "v8::Module::SetSourceTextModuleExport",
++      "v8::Module::SetSourceTextModuleExport must only be called on an "
++      "instantiated SourceTextModule");
++  EnterV8NoScriptScope<> api_scope{i_isolate, v8_isolate->GetCurrentContext(),
++                                   RCCId::kAPI_Module_SetSyntheticModuleExport};
++  // Making the namespace adds the `export *` names to the exports table.
++  i::Module::GetModuleNamespace(i_isolate, i::Cast<i::Module>(self));
++  i::DirectHandle<i::Object> export_object(
++      i::Cast<i::Module>(*self)->exports()->Lookup(i_export_name), i_isolate);
++  if (!i::IsCell(*export_object)) {
++    i_isolate->Throw(*i_isolate->factory()->NewReferenceError(
++        i::MessageTemplate::kModuleExportUndefined, i_export_name));
++    return {};
++  }
++  i::Cast<i::Cell>(*export_object)->set_value(*i_export_value);
++  return Just(true);
++}
++
+ std::pair<LocalVector<Module>, LocalVector<Message>>
+ Module::GetStalledTopLevelAwaitMessages(Isolate* isolate) {
+   auto i_isolate = reinterpret_cast<i::Isolate*>(isolate);
+@@ -12211,6 +12239,11 @@ void HeapProfiler::RemoveBuildEmbedderGraphCallback(
        callback, data);
  }
  
@@ -40,7 +98,7 @@ index 5e9bbb96..baa5dcf1 100644
  void HeapProfiler::SetGetDetachednessCallback(GetDetachednessCallback callback,
                                                void* data) {
    reinterpret_cast<i::HeapProfiler*>(this)->SetGetDetachednessCallback(callback,
-@@ -12785,6 +12791,347 @@ std::string SourceLocation::ToString() const {
+@@ -12785,6 +12818,347 @@ std::string SourceLocation::ToString() const {
  
  }  // namespace v8
  
@@ -390,7 +448,7 @@ index 5e9bbb96..baa5dcf1 100644
 +}  // extern "C"
 diff --git i/src/base/coroutine-local.h w/src/base/coroutine-local.h
 new file mode 100644
-index 00000000..d5df9bac
+index 00000000..2b584fec
 --- /dev/null
 +++ w/src/base/coroutine-local.h
 @@ -0,0 +1,238 @@
@@ -423,7 +481,7 @@ index 00000000..d5df9bac
 +#include "src/base/base-export.h"
 +
 +// Bumped whenever the table layout or the exported functions change.
-+#define V8_COROUTINE_PATCH_VERSION 33
++#define V8_COROUTINE_PATCH_VERSION 34
 +
 +namespace v8_coroutine {
 +
