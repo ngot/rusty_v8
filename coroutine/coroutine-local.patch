@@ -448,7 +448,7 @@ index 5e9bbb96..f3997a33 100644
 +}  // extern "C"
 diff --git i/src/base/coroutine-local.h w/src/base/coroutine-local.h
 new file mode 100644
-index 00000000..d5df9bac
+index 00000000..2b584fec
 --- /dev/null
 +++ w/src/base/coroutine-local.h
 @@ -0,0 +1,238 @@
@@ -481,7 +481,7 @@ index 00000000..d5df9bac
 +#include "src/base/base-export.h"
 +
 +// Bumped whenever the table layout or the exported functions change.
-+#define V8_COROUTINE_PATCH_VERSION 33
++#define V8_COROUTINE_PATCH_VERSION 34
 +
 +namespace v8_coroutine {
 +
