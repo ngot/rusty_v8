@@ -682,6 +682,20 @@ impl ScopeData {
   }
 }
 
+/// The context of `isolate` at this point. A delegate callback that V8 calls
+/// from inside an API function taking a `Context` gets that context.
+///
+/// # Safety
+///
+/// `isolate` must be entered with a context and an open handle scope, which
+/// must outlive the returned `Local`.
+pub(crate) unsafe fn current_context<'s>(
+  isolate: *mut RealIsolate,
+) -> Local<'s, Context> {
+  unsafe { Local::from_raw(raw::v8__Isolate__GetCurrentContext(isolate)) }
+    .expect("no context is entered")
+}
+
 impl<'s> HandleScope<'s> {
   #[allow(clippy::new_ret_no_self)]
   pub fn new<P: NewHandleScope<'s>>(
