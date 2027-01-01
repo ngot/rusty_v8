@@ -421,12 +421,6 @@ impl<T> Global<T> {
     NonNull::new(isolate)
       .map_or(HandleHost::DisposedIsolate, HandleHost::Isolate)
   }
-
-  /// Panics unless the `Local`s of the scopes open on this thread belong to
-  /// the `Isolate` that hosts this handle.
-  pub(crate) fn assert_locals_in_same_isolate(&self) {
-    HandleHost::Scope.assert_match_host(self.get_handle_host(), None);
-  }
 }
 
 /// Panics unless the `Local`s of the scopes open on this thread belong to

@@ -1,8 +1,7 @@
 use crate::ArrayBuffer;
 use crate::Context;
 use crate::Exception;
-use crate::Global;
-use crate::Isolate;
+use crate::IsolateHandle;
 use crate::Local;
 use crate::Object;
 use crate::PinScope;
@@ -11,9 +10,9 @@ use crate::String;
 use crate::Value;
 use crate::WasmModuleObject;
 use crate::isolate::RealIsolate;
-use crate::scope::CallbackScope;
-use crate::scope::ContextScope;
 use crate::scope::GetIsolate;
+use crate::scope::callback_scope;
+use crate::scope::current_context;
 
 use crate::support::CxxVTable;
 use crate::support::FieldOffset;
@@ -22,7 +21,6 @@ use crate::support::MaybeBool;
 use std::ffi::c_void;
 use std::mem::MaybeUninit;
 use std::pin::Pin;
-use std::pin::pin;
 use std::ptr::addr_of;
 
 // Must be == sizeof(v8::ValueDeserializer::Delegate),
@@ -39,19 +37,13 @@ unsafe extern "C" fn v8__ValueDeserializer__Delegate__ReadHostObject(
 ) -> *const Object {
   let value_deserializer_heap =
     unsafe { ValueDeserializerHeap::dispatch(this) };
-  let mut isolate = unsafe { Isolate::from_raw_ptr(isolate) };
-  let scope = unsafe { CallbackScope::new(&mut isolate) };
-  let scope = pin!(scope);
-  let scope = &mut scope.init();
-  let context = Local::new(scope, &value_deserializer_heap.context);
-  let mut scope = { ContextScope::new(scope, context) };
+  let context = unsafe { current_context(isolate) };
+  callback_scope!(unsafe scope, context);
 
   match value_deserializer_heap
     .value_deserializer_impl
-    .read_host_object(
-      &mut scope,
-      &value_deserializer_heap.cxx_value_deserializer,
-    ) {
+    .read_host_object(scope, &value_deserializer_heap.cxx_value_deserializer)
+  {
     None => std::ptr::null(),
     Some(x) => x.as_non_null().as_ptr(),
   }
@@ -65,17 +57,12 @@ unsafe extern "C" fn v8__ValueDeserializer__Delegate__GetSharedArrayBufferFromId
 ) -> *const SharedArrayBuffer {
   let value_deserializer_heap =
     unsafe { ValueDeserializerHeap::dispatch(this) };
-  let mut isolate = unsafe { Isolate::from_raw_ptr(isolate) };
-  let scope = unsafe { CallbackScope::new(&mut isolate) };
-  let scope = pin!(scope);
-  let scope = &mut scope.init();
-  // let hs = scope;
-  let context = Local::new(scope, &value_deserializer_heap.context);
-  let mut scope = { ContextScope::new(scope, context) };
+  let context = unsafe { current_context(isolate) };
+  callback_scope!(unsafe scope, context);
 
   match value_deserializer_heap
     .value_deserializer_impl
-    .get_shared_array_buffer_from_id(&mut scope, transfer_id)
+    .get_shared_array_buffer_from_id(scope, transfer_id)
   {
     None => std::ptr::null(),
     Some(x) => x.as_non_null().as_ptr(),
@@ -90,16 +77,12 @@ unsafe extern "C" fn v8__ValueDeserializer__Delegate__GetWasmModuleFromId(
 ) -> *const WasmModuleObject {
   let value_deserializer_heap =
     unsafe { ValueDeserializerHeap::dispatch(this) };
-  let mut isolate = unsafe { Isolate::from_raw_ptr(isolate) };
-  let scope = unsafe { CallbackScope::new(&mut isolate) };
-  let scope = pin!(scope);
-  let scope = &mut scope.init();
-  let context = Local::new(scope, &value_deserializer_heap.context);
-  let mut scope = { ContextScope::new(scope, context) };
+  let context = unsafe { current_context(isolate) };
+  callback_scope!(unsafe scope, context);
 
   match value_deserializer_heap
     .value_deserializer_impl
-    .get_wasm_module_from_id(&mut scope, clone_id)
+    .get_wasm_module_from_id(scope, clone_id)
   {
     None => std::ptr::null(),
     Some(x) => x.as_non_null().as_ptr(),
@@ -245,7 +228,7 @@ pub struct ValueDeserializerHeap<'a> {
   value_deserializer_impl: Box<dyn ValueDeserializerImpl + 'a>,
   cxx_value_deserializer: CxxValueDeserializer,
   cxx_value_deserializer_delegate: CxxValueDeserializerDelegate,
-  context: Global<Context>,
+  isolate_handle: IsolateHandle,
 }
 
 impl ValueDeserializerHeap<'_> {
@@ -274,7 +257,7 @@ impl ValueDeserializerHeap<'_> {
       Self::get_cxx_value_deserializer_offset()
         .to_embedder(cxx_value_deserializer)
     };
-    heap.context.assert_locals_in_same_isolate();
+    crate::handle::assert_locals_in_isolate_of(&heap.isolate_handle);
   }
 
   /// Starting from 'this' pointer a ValueDeserializerHeap ref can be created
@@ -453,7 +436,6 @@ impl<'a> ValueDeserializer<'a> {
     value_deserializer_impl: Box<D>,
     data: &[u8],
   ) -> Self {
-    let context = scope.get_current_context();
     // create dummy ValueDeserializerHeap and move to heap + pin to address
     let value_deserializer_heap_ptr =
       Box::into_raw(Box::new(ValueDeserializerHeap {
@@ -464,7 +446,7 @@ impl<'a> ValueDeserializer<'a> {
         cxx_value_deserializer_delegate: CxxValueDeserializerDelegate {
           _cxx_vtable: CxxVTable(std::ptr::null()),
         },
-        context: Global::new(scope, context),
+        isolate_handle: scope.thread_safe_handle(),
       }));
 
     unsafe {

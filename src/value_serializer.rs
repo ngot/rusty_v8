@@ -1,8 +1,8 @@
 use crate::ArrayBuffer;
 use crate::Context;
 use crate::Exception;
-use crate::Global;
 use crate::Isolate;
+use crate::IsolateHandle;
 use crate::Local;
 use crate::Object;
 use crate::PinScope;
@@ -11,16 +11,15 @@ use crate::String;
 use crate::Value;
 use crate::WasmModuleObject;
 use crate::isolate::RealIsolate;
-use crate::scope::CallbackScope;
-use crate::scope::ContextScope;
 use crate::scope::GetIsolate;
+use crate::scope::callback_scope;
+use crate::scope::current_context;
 
 use std::alloc::Layout;
 use std::alloc::alloc;
 use std::alloc::dealloc;
 use std::alloc::realloc;
 use std::mem::MaybeUninit;
-use std::pin::pin;
 use std::ptr::addr_of;
 use std::sync::atomic::AtomicUsize;
 
@@ -44,16 +43,11 @@ unsafe extern "C" fn v8__ValueSerializer__Delegate__ThrowDataCloneError(
   message: Local<String>,
 ) {
   let value_serializer_heap = unsafe { ValueSerializerHeap::dispatch(this) };
-  let mut isolate =
-    unsafe { Isolate::from_raw_ptr(value_serializer_heap.isolate_ptr) };
-  let scope = unsafe { CallbackScope::new(&mut isolate) };
-  let scope = pin!(scope);
-  let scope = &mut scope.init();
-  let context = Local::new(scope, &value_serializer_heap.context);
-  let mut scope = ContextScope::new(scope, context);
+  let context = unsafe { current_context(value_serializer_heap.isolate_ptr) };
+  callback_scope!(unsafe scope, context);
   value_serializer_heap
     .value_serializer_impl
-    .throw_data_clone_error(&mut scope, message);
+    .throw_data_clone_error(scope, message);
 }
 
 #[unsafe(no_mangle)]
@@ -75,17 +69,13 @@ unsafe extern "C" fn v8__ValueSerializer__Delegate__IsHostObject(
   object: Local<Object>,
 ) -> MaybeBool {
   let value_serializer_heap = unsafe { ValueSerializerHeap::dispatch(this) };
-  let mut isolate = unsafe { Isolate::from_raw_ptr(isolate) };
-  let scope = unsafe { CallbackScope::new(&mut isolate) };
-  let scope = pin!(scope);
-  let scope = &mut scope.init();
-  let context = Local::new(scope, &value_serializer_heap.context);
-  let mut scope = ContextScope::new(scope, context);
+  let context = unsafe { current_context(isolate) };
+  callback_scope!(unsafe scope, context);
 
   MaybeBool::from(
     value_serializer_heap
       .value_serializer_impl
-      .is_host_object(&mut scope, object),
+      .is_host_object(scope, object),
   )
 }
 
@@ -96,16 +86,12 @@ unsafe extern "C" fn v8__ValueSerializer__Delegate__WriteHostObject(
   object: Local<Object>,
 ) -> MaybeBool {
   let value_serializer_heap = unsafe { ValueSerializerHeap::dispatch(this) };
-  let mut isolate = unsafe { Isolate::from_raw_ptr(isolate) };
-  let scope = unsafe { CallbackScope::new(&mut isolate) };
-  let scope = pin!(scope);
-  let scope = &mut scope.init();
-  let context = Local::new(scope, &value_serializer_heap.context);
-  let mut scope = ContextScope::new(scope, context);
+  let context = unsafe { current_context(isolate) };
+  callback_scope!(unsafe scope, context);
   let value_serializer_impl =
     value_serializer_heap.value_serializer_impl.as_ref();
   MaybeBool::from(value_serializer_impl.write_host_object(
-    &mut scope,
+    scope,
     object,
     &value_serializer_heap.cxx_value_serializer,
   ))
@@ -119,15 +105,11 @@ unsafe extern "C" fn v8__ValueSerializer__Delegate__GetSharedArrayBufferId(
   clone_id: *mut u32,
 ) -> bool {
   let value_serializer_heap = unsafe { ValueSerializerHeap::dispatch(this) };
-  let mut isolate = unsafe { Isolate::from_raw_ptr(isolate) };
-  let scope = unsafe { CallbackScope::new(&mut isolate) };
-  let scope = pin!(scope);
-  let scope = &mut scope.init();
-  let context = Local::new(scope, &value_serializer_heap.context);
-  let mut scope = ContextScope::new(scope, context);
+  let context = unsafe { current_context(isolate) };
+  callback_scope!(unsafe scope, context);
   match value_serializer_heap
     .value_serializer_impl
-    .get_shared_array_buffer_id(&mut scope, shared_array_buffer)
+    .get_shared_array_buffer_id(scope, shared_array_buffer)
   {
     Some(x) => {
       unsafe {
@@ -147,12 +129,8 @@ unsafe extern "C" fn v8__ValueSerializer__Delegate__GetWasmModuleTransferId(
   transfer_id: *mut u32,
 ) -> bool {
   let value_serializer_heap = unsafe { ValueSerializerHeap::dispatch(this) };
-  let mut isolate = unsafe { Isolate::from_raw_ptr(isolate) };
-  let scope = unsafe { CallbackScope::new(&mut isolate) };
-  let scope = pin!(scope);
-  let scope = &mut scope.init();
-  let context = Local::new(scope, &value_serializer_heap.context);
-  let scope = &mut ContextScope::new(scope, context);
+  let context = unsafe { current_context(isolate) };
+  callback_scope!(unsafe scope, context);
   match value_serializer_heap
     .value_serializer_impl
     .get_wasm_module_transfer_id(scope, module)
@@ -347,7 +325,7 @@ pub struct ValueSerializerHeap<'a> {
   cxx_value_serializer_delegate: CxxValueSerializerDelegate,
   cxx_value_serializer: CxxValueSerializer,
   buffer_size: AtomicUsize,
-  context: Global<Context>,
+  isolate_handle: IsolateHandle,
   isolate_ptr: *mut RealIsolate,
 }
 
@@ -373,7 +351,7 @@ impl ValueSerializerHeap<'_> {
     let heap: &ValueSerializerHeap = unsafe {
       Self::get_cxx_value_serializer_offset().to_embedder(cxx_value_serializer)
     };
-    heap.context.assert_locals_in_same_isolate();
+    crate::handle::assert_locals_in_isolate_of(&heap.isolate_handle);
   }
 
   /// Starting from 'this' pointer a ValueSerializerHeap ref can be created
@@ -528,7 +506,6 @@ impl<'a> ValueSerializer<'a> {
     scope: &PinScope<'s, 'i>,
     value_serializer_impl: Box<D>,
   ) -> Self {
-    let context = scope.get_current_context();
     // create dummy ValueSerializerHeap 'a, and move to heap + pin to address
     let value_serializer_heap_ptr =
       Box::into_raw(Box::new(ValueSerializerHeap {
@@ -540,7 +517,7 @@ impl<'a> ValueSerializer<'a> {
           _cxx_vtable: CxxVTable(std::ptr::null()),
         },
         buffer_size: AtomicUsize::new(0),
-        context: Global::new(scope, context),
+        isolate_handle: scope.thread_safe_handle(),
         isolate_ptr: scope.get_isolate_ptr(),
       }));
 

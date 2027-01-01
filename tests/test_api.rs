@@ -17932,3 +17932,189 @@ fn temporal_host_system_utc_epoch_nanoseconds_callback() {
     assert_eq!(now, "1700000000000000000");
   }
 }
+
+/// Records, for each delegate callback, the context that was current in it.
+#[derive(Clone, Default)]
+struct ContextRecorder(Rc<RecorderState>);
+
+#[derive(Default)]
+struct RecorderState {
+  seen: RefCell<Vec<(&'static str, String)>>,
+  shared_array_buffer: RefCell<Option<v8::SharedRef<v8::BackingStore>>>,
+  wasm_module: RefCell<Option<v8::CompiledWasmModule>>,
+}
+
+impl ContextRecorder {
+  fn record(&self, scope: &mut v8::PinScope<'_, '_>, callback: &'static str) {
+    let global = scope.get_current_context().global(scope);
+    let key = v8::String::new(scope, "contextName").unwrap();
+    let name = global.get(scope, key.into()).unwrap();
+    let name = name.to_rust_string_lossy(scope);
+    self.0.seen.borrow_mut().push((callback, name));
+  }
+}
+
+impl v8::ValueSerializerImpl for ContextRecorder {
+  fn throw_data_clone_error<'s>(
+    &self,
+    scope: &mut v8::PinScope<'s, '_>,
+    message: v8::Local<'s, v8::String>,
+  ) {
+    self.record(scope, "throw_data_clone_error");
+    let error = v8::Exception::error(scope, message);
+    scope.throw_exception(error);
+  }
+
+  fn has_custom_host_object(&self, _isolate: &v8::Isolate) -> bool {
+    true
+  }
+
+  fn is_host_object<'s>(
+    &self,
+    scope: &mut v8::PinScope<'s, '_>,
+    object: v8::Local<'s, v8::Object>,
+  ) -> Option<bool> {
+    self.record(scope, "is_host_object");
+    let key = v8::String::new(scope, "host").unwrap();
+    object.has(scope, key.into())
+  }
+
+  fn write_host_object<'s>(
+    &self,
+    scope: &mut v8::PinScope<'s, '_>,
+    _object: v8::Local<'s, v8::Object>,
+    _value_serializer: &dyn v8::ValueSerializerHelper,
+  ) -> Option<bool> {
+    self.record(scope, "write_host_object");
+    Some(true)
+  }
+
+  fn get_shared_array_buffer_id<'s>(
+    &self,
+    scope: &mut v8::PinScope<'s, '_>,
+    shared_array_buffer: v8::Local<'s, v8::SharedArrayBuffer>,
+  ) -> Option<u32> {
+    self.record(scope, "get_shared_array_buffer_id");
+    *self.0.shared_array_buffer.borrow_mut() =
+      Some(shared_array_buffer.get_backing_store());
+    Some(0)
+  }
+
+  fn get_wasm_module_transfer_id(
+    &self,
+    scope: &mut v8::PinScope<'_, '_>,
+    module: v8::Local<v8::WasmModuleObject>,
+  ) -> Option<u32> {
+    self.record(scope, "get_wasm_module_transfer_id");
+    *self.0.wasm_module.borrow_mut() = Some(module.get_compiled_module());
+    Some(0)
+  }
+}
+
+impl v8::ValueDeserializerImpl for ContextRecorder {
+  fn read_host_object<'s>(
+    &self,
+    scope: &mut v8::PinScope<'s, '_>,
+    _value_deserializer: &dyn v8::ValueDeserializerHelper,
+  ) -> Option<v8::Local<'s, v8::Object>> {
+    self.record(scope, "read_host_object");
+    Some(v8::Object::new(scope))
+  }
+
+  fn get_shared_array_buffer_from_id<'s>(
+    &self,
+    scope: &mut v8::PinScope<'s, '_>,
+    _transfer_id: u32,
+  ) -> Option<v8::Local<'s, v8::SharedArrayBuffer>> {
+    self.record(scope, "get_shared_array_buffer_from_id");
+    let backing_store = self.0.shared_array_buffer.borrow();
+    Some(v8::SharedArrayBuffer::with_backing_store(
+      scope,
+      backing_store.as_ref().unwrap(),
+    ))
+  }
+
+  fn get_wasm_module_from_id<'s>(
+    &self,
+    scope: &mut v8::PinScope<'s, '_>,
+    _clone_id: u32,
+  ) -> Option<v8::Local<'s, v8::WasmModuleObject>> {
+    self.record(scope, "get_wasm_module_from_id");
+    let module = self.0.wasm_module.borrow();
+    v8::WasmModuleObject::from_compiled_module(scope, module.as_ref().unwrap())
+  }
+}
+
+// The serializer and deserializer are made in one context and then write and
+// read in another: the callbacks run in the context of the call.
+#[test]
+fn value_serializer_callbacks_run_in_the_context_of_the_call() {
+  use v8::ValueDeserializerHelper;
+  use v8::ValueSerializerHelper;
+
+  let _setup_guard = setup::parallel_test();
+  let isolate = &mut v8::Isolate::new(Default::default());
+  v8::scope!(let scope, isolate);
+
+  let made_in = v8::Context::new(scope, Default::default());
+  let called_in = v8::Context::new(scope, Default::default());
+  for (context, name) in [(made_in, "made_in"), (called_in, "called_in")] {
+    let scope = &mut v8::ContextScope::new(scope, context);
+    let key = v8::String::new(scope, "contextName").unwrap();
+    let name = v8::String::new(scope, name).unwrap();
+    context.global(scope).set(scope, key.into(), name.into());
+  }
+
+  let (value, function) = {
+    let scope = &mut v8::ContextScope::new(scope, called_in);
+    let value = eval(
+      scope,
+      "[new SharedArrayBuffer(1), {host: 1}, \
+        new WebAssembly.Module(new Uint8Array([0,97,115,109,1,0,0,0]))]",
+    )
+    .unwrap();
+    (value, eval(scope, "() => 1").unwrap())
+  };
+
+  let recorder = ContextRecorder::default();
+  let scope = &mut v8::ContextScope::new(scope, made_in);
+  let buffer = {
+    let serializer =
+      v8::ValueSerializer::new(scope, Box::new(recorder.clone()));
+    serializer.write_header();
+    assert_eq!(serializer.write_value(called_in, value), Some(true));
+    serializer.release()
+  };
+  {
+    v8::tc_scope!(let scope, scope);
+    let serializer =
+      v8::ValueSerializer::new(scope, Box::new(recorder.clone()));
+    assert_eq!(serializer.write_value(called_in, function), None);
+    assert!(scope.has_caught());
+  }
+  let deserializer =
+    v8::ValueDeserializer::new(scope, Box::new(recorder.clone()), &buffer);
+  assert_eq!(deserializer.read_header(called_in), Some(true));
+  assert!(deserializer.read_value(called_in).is_some());
+
+  let seen = recorder.0.seen.borrow();
+  let mut callbacks: Vec<_> = seen.iter().map(|(c, _)| *c).collect();
+  callbacks.sort_unstable();
+  callbacks.dedup();
+  assert_eq!(
+    callbacks,
+    [
+      "get_shared_array_buffer_from_id",
+      "get_shared_array_buffer_id",
+      "get_wasm_module_from_id",
+      "get_wasm_module_transfer_id",
+      "is_host_object",
+      "read_host_object",
+      "throw_data_clone_error",
+      "write_host_object",
+    ]
+  );
+  for (callback, context) in seen.iter() {
+    assert_eq!(context, "called_in", "{callback}");
+  }
+}
