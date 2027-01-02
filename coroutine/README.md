@@ -11,7 +11,7 @@ An embedder does not build V8: rusty_v8's own `build.rs` downloads the archive f
 
 | Path                               | What                                                                                                                                                                        |
 | ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `coroutine/coroutine-local.patch`  | The V8 change: coroutine-local `thread_local`s, interrupts kept across a switch, the CPU sampler's thread check, object shapes, trace events, eval and script cache entries |
+| `coroutine/coroutine-local.patch`  | The V8 change: coroutine-local `thread_local`s, interrupts kept across a switch, the CPU sampler's thread check, object shapes, trace events, eval and script cache entries, young GCs skipping the snapshot object caches |
 | `coroutine/thread_locals.txt`      | Every V8 `thread_local`, marked `patched` or `ignored: <reason>`                                                                                                            |
 | `coroutine/list-thread-locals.sh`  | Lists V8's current `thread_local`s                                                                                                                                          |
 | `coroutine/check-thread-locals.sh` | Fails when the list and V8 disagree                                                                                                                                         |
@@ -21,6 +21,7 @@ An embedder does not build V8: rusty_v8's own `build.rs` downloads the archive f
 | `coroutine/LICENSE`                | The patch's license (BSD-3-Clause, as V8)                                                                                                                                   |
 | `.gn`                              | `v8_typed_array_max_size_in_heap = 64` (upstream: 0) and `v8_enable_seeded_array_index_hash = true` (upstream: false, hash flooding), the reasons beside them                |
 | `tests/test_coroutine_patch.rs`    | Every export the patch adds links, and the archive reports the patch's version                                                                                              |
+| `tests/test_young_gc_snapshot.rs`  | A snapshot context stays usable across young and full GCs                                                                                                                   |
 | `tests/test_array_index_hash.rs`   | Colliding numeric-string keys do not make a table quadratic                                                                                                                 |
 | `tests/test_abort_concurrent_optimization.rs` | `Isolate::AbortConcurrentOptimization`: a collection after it frees what a compile job held |
 | `tests/test_set_source_text_module_export.rs` | `Module::SetSourceTextModuleExport`: every reader of the binding, optimised code included, sees the written value |

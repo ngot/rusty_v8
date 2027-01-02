@@ -448,7 +448,7 @@ index 5e9bbb96..f3997a33 100644
 +}  // extern "C"
 diff --git i/src/base/coroutine-local.h w/src/base/coroutine-local.h
 new file mode 100644
-index 00000000..2b584fec
+index 00000000..77711cb5
 --- /dev/null
 +++ w/src/base/coroutine-local.h
 @@ -0,0 +1,238 @@
@@ -481,7 +481,7 @@ index 00000000..2b584fec
 +#include "src/base/base-export.h"
 +
 +// Bumped whenever the table layout or the exported functions change.
-+#define V8_COROUTINE_PATCH_VERSION 34
++#define V8_COROUTINE_PATCH_VERSION 35
 +
 +namespace v8_coroutine {
 +
@@ -2077,7 +2077,7 @@ index a6942273..6e14d4b7 100644
    roots_table()[RootIndex::kMessageListeners] = value.ptr();
  }
 diff --git i/src/heap/heap.cc w/src/heap/heap.cc
-index c6c40398..5de45a97 100644
+index c6c40398..5012a6e2 100644
 --- i/src/heap/heap.cc
 +++ w/src/heap/heap.cc
 @@ -1405,14 +1405,25 @@ Heap::DevToolsTraceEventScope::DevToolsTraceEventScope(Heap* heap,
@@ -2122,7 +2122,44 @@ index c6c40398..5de45a97 100644
  
    if (IsYoungGenerationCollector(collector)) {
      CompleteSweepingYoung(CompleteSweepingReason::kStartMinorMarking);
-@@ -7566,6 +7579,7 @@ void Heap::FinishSweepingIfOutOfWork(CompleteSweepingReason reason) {
+@@ -4686,8 +4699,23 @@ void Heap::IterateRoots(RootVisitor* v, base::EnumSet<SkipRoot> options,
+     v->Synchronize(VisitorSynchronization::kStrongRoots);
+ 
+     // Iterate over the startup and shared heap object caches unless
+-    // serializing or deserializing.
+-    SerializerDeserializer::IterateStartupObjectCache(isolate_, v);
++    // serializing or deserializing. Young GCs skip them, as they skip the
++    // string table: the deserializers allocate in old or read-only space only,
++    // and the shared heap object cache holds only internalized strings.
++    const bool skip_object_caches = options.contains(SkipRoot::kOldGeneration);
++#ifdef DEBUG
++    if (skip_object_caches) {
++      for (Tagged<Object> entry : *isolate_->startup_object_cache()) {
++        DCHECK(!HeapLayout::InYoungGeneration(entry));
++      }
++      for (Tagged<Object> entry : *isolate_->shared_heap_object_cache()) {
++        DCHECK(!HeapLayout::InYoungGeneration(entry));
++      }
++    }
++#endif
++    if (!skip_object_caches) {
++      SerializerDeserializer::IterateStartupObjectCache(isolate_, v);
++    }
+     v->Synchronize(VisitorSynchronization::kStartupObjectCache);
+ 
+     // Iterate over shared heap object cache when the isolate owns this data
+@@ -4698,7 +4726,9 @@ void Heap::IterateRoots(RootVisitor* v, base::EnumSet<SkipRoot> options,
+     // Isolates which do not own the shared heap object cache should not iterate
+     // it.
+     if (isolate_->OwnsStringTables()) {
+-      SerializerDeserializer::IterateSharedHeapObjectCache(isolate_, v);
++      if (!skip_object_caches) {
++        SerializerDeserializer::IterateSharedHeapObjectCache(isolate_, v);
++      }
+       v->Synchronize(VisitorSynchronization::kSharedHeapObjectCache);
+     }
+   }
+@@ -7566,6 +7596,7 @@ void Heap::FinishSweepingIfOutOfWork(CompleteSweepingReason reason) {
  
  void Heap::EnsureSweepingCompleted(SweepingForcedFinalizationMode mode,
                                     CompleteSweepingReason reason) {
@@ -2130,7 +2167,7 @@ index c6c40398..5de45a97 100644
    TRACE_GC_EPOCH(tracer(), GCTracer::Scope::HEAP_ENSURE_SWEEPING_COMPLETED,
                   ThreadKind::kMain, "value", [&](perfetto::TracedValue ctx) {
                     auto dict = std::move(ctx).WriteDictionary();
-@@ -7573,6 +7587,11 @@ void Heap::EnsureSweepingCompleted(SweepingForcedFinalizationMode mode,
+@@ -7573,6 +7604,11 @@ void Heap::EnsureSweepingCompleted(SweepingForcedFinalizationMode mode,
                     dict.Add("mode", ToString(mode));
                     dict.Add("epoch", tracer()->CurrentEpoch());
                   });
